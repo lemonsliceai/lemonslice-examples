@@ -45,6 +45,9 @@ def create_livekit_room() -> LiveKitRoom:
                 can_subscribe=True,
             )
         )
+        # Either participant may create the room; sync_streams keeps the avatar's audio and video
+        # lip-synced in the browser.
+        .with_room_config(api.RoomConfiguration(sync_streams=True))
         .to_jwt()
     )
     viewer_token = (
@@ -60,6 +63,9 @@ def create_livekit_room() -> LiveKitRoom:
                 can_subscribe=True,
             )
         )
+        # Either participant may create the room; sync_streams keeps the avatar's audio and video
+        # lip-synced in the browser.
+        .with_room_config(api.RoomConfiguration(sync_streams=True))
         .to_jwt()
     )
 
