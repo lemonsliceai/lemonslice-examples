@@ -30,6 +30,8 @@ export async function GET(request: NextRequest) {
     canPublishData: true,
   });
   at.roomConfig = new RoomConfiguration({
+    // Deliver the avatar's audio and video as one stream so the browser keeps them lip-synced.
+    syncStreams: true,
     agents: [new RoomAgentDispatch({ agentName: livekitAgentName })],
   });
 
