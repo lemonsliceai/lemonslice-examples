@@ -199,7 +199,7 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
   }, []);
 
   const disconnect = useCallback(async () => {
-    connectAttemptRef.current += 1;
+    const attempt = ++connectAttemptRef.current;
     connectBusyRef.current = false;
     setAvatarJoined(false);
     const r = roomRef.current;
@@ -209,6 +209,8 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
     setTranscript([]);
     setInterim({});
     if (r) await releaseRoom(r);
+    // A retry started while the old room was closing owns the state now.
+    if (attempt !== connectAttemptRef.current) return;
     setConnectionState(ConnectionState.Disconnected);
     setSidebar(emptySidebar());
     setPipeline(emptyPipeline());
@@ -222,6 +224,9 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
     (r: Room, notice: string | null) => {
       if (roomRef.current !== r) return;
       roomRef.current = null;
+      // Cancel a connect() still in progress (e.g. waiting on mic permission) so Start works again.
+      connectAttemptRef.current += 1;
+      connectBusyRef.current = false;
       setAvatarJoined(false);
       setRoom(null);
       setInterim({});
