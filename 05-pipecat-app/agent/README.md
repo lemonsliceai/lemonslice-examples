@@ -1,6 +1,6 @@
 Pipecat backend service for the `05-pipecat-app` example.
 
-This service starts a LemonSlice Pipecat session, runs the STT/LLM/TTS pipeline, and returns the Daily room URL for the Next.js frontend.
+This service starts one LemonSlice Pipecat session per call, runs the STT/LLM/TTS pipeline, and returns a session id and the Daily room URL for the Next.js frontend.
 
 Commands from `agent/`:
 

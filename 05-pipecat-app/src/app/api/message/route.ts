@@ -4,7 +4,11 @@ import { BACKEND_BASE_URL } from "@/lib/pipecat-backend";
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
+    const sessionId = typeof body?.session_id === "string" ? body.session_id : "";
     const message = String(body?.message ?? "").trim();
+    if (!sessionId) {
+      return NextResponse.json({ error: "session_id is required" }, { status: 400 });
+    }
     if (!message) {
       return NextResponse.json({ error: "Message cannot be empty" }, { status: 400 });
     }
@@ -12,7 +16,7 @@ export async function POST(request: NextRequest) {
     const response = await fetch(`${BACKEND_BASE_URL}/message`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ session_id: sessionId, message }),
       cache: "no-store",
     });
 
