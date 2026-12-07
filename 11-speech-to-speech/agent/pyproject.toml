@@ -1,0 +1,12 @@
+[project]
+name = "lemonslice-speech-to-speech-agent"
+version = "0.1.0"
+description = "LiveKit Agents worker (Python): OpenAI Realtime + LemonSlice avatar"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "livekit-agents[lemonslice,openai]>=1.9.1",
+    "livekit-plugins-noise-cancellation>=0.2",
+    "python-dotenv>=1.0.0",
+]
+
