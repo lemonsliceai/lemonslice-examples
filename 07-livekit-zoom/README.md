@@ -13,14 +13,12 @@ https://github.com/user-attachments/assets/c5c36794-0ddf-4fe3-b812-9c6663ab2a49
 - Python 3.10 to 3.12
 - [uv](https://github.com/astral-sh/uv) package manager
 - [LiveKit CLI](https://docs.livekit.io/home/cli/) (`lk`) for dispatching jobs
-- API keys for:
-  - LiveKit (URL, API key, and API secret)
-  - LemonSlice
-  - ElevenLabs
+- A [LiveKit Cloud](https://cloud.livekit.io/) project (URL, API key, and API secret). STT, LLM and TTS run on LiveKit Inference, which needs LiveKit Cloud.
+- A LemonSlice API key
 
 ## Install
 
-Requires `livekit-agents[lemonslice]>=1.6.5`.
+Requires `livekit-agents[lemonslice]>=1.9.1`.
 
 ```bash
 cd 07-livekit-zoom
@@ -43,8 +41,6 @@ uv sync
    LIVEKIT_API_KEY=your_livekit_api_key
    LIVEKIT_API_SECRET=your_livekit_api_secret
    LIVEKIT_URL=wss://your-project.livekit.cloud
-   ELEVENLABS_VOICE_ID=your_elevenlabs_voice_id
-   ELEVEN_API_KEY=your_elevenlabs_api_key
    ```
 
    `LEMONSLICE_IMAGE_URL` must be a publicly accessible image URL for the avatar portrait.
@@ -80,7 +76,11 @@ https://us05web.zoom.us/j/12345678901?pwd=abc123xyz
 
 `bot_name` is optional; it sets the display name of the bot in the meeting.
 
-`listen_to_meeting_chat` is optional (defaults to `true`); when enabled, chat messages in the meeting are relayed into the agent session.
+`listen_to_meeting_chat` is optional (defaults to `true`); when enabled, chat messages in the meeting are relayed into the agent session. It accepts a JSON boolean or the strings `"true"` / `"false"`.
+
+If an environment variable is missing or the metadata is invalid, the job logs the error and exits without joining. If the avatar fails to start or join, or doesn't appear in the LiveKit room within 60 seconds, the job logs it and shuts down.
+
+The intro line plays as soon as the avatar is in the LiveKit room. If the meeting has a waiting room, the bot may still be waiting to be admitted, so the meeting won't hear it.
 
 ## Agent stack
 
@@ -88,9 +88,9 @@ This example uses a agent stack optimized for fast response times:
 
 | Component | Provider |
 |-----------|----------|
-| STT | Deepgram Nova-2 (via LiveKit Inference) |
+| STT | Deepgram Nova-3 (`deepgram/nova-3`, via LiveKit Inference) |
 | LLM | Google Gemma 4 31B IT (`google/gemma-4-31b-it`, via LiveKit Inference) |
-| TTS | ElevenLabs `eleven_flash_v2_5` |
+| TTS | Cartesia Sonic-3 (`cartesia/sonic-3`, via LiveKit Inference) |
 | Avatar | LemonSlice |
 
 ## Additional resources
