@@ -24,7 +24,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Missing AGENT_NAME. Set it in .env.local." }, { status: 500 });
   }
 
-  const body = (await request.json().catch(() => ({}))) as { supports_vp9?: unknown };
+  const parsed: unknown = await request.json().catch(() => null);
+  const body = (parsed && typeof parsed === "object" ? parsed : {}) as { supports_vp9?: unknown };
   const roomName = `room-${randomUUID()}`;
   const identity = `user-${randomUUID().slice(0, 8)}`;
 

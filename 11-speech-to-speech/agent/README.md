@@ -1,8 +1,8 @@
 LiveKit **Agents** worker (Python): [`uv`](https://docs.astral.sh/uv/) + `pyproject.toml`.
 
-Loads environment from the **repository root** `.env` / `.env.local` (same as Next.js).
+Loads environment from `.env` / `.env.local` in the example folder (`11-speech-to-speech/`), the same files Next.js reads.
 
-From repo root: `npm run dev:agent` or `npm run dev:all`.
+From `11-speech-to-speech/`: `npm run dev:agent` or `npm run dev:all`.
 
 Equivalent commands from `agent/`:
 

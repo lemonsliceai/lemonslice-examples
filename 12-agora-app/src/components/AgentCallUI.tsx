@@ -18,6 +18,7 @@ import type {
   IAgoraRTCClient,
   IAgoraRTCRemoteUser,
   IMicrophoneAudioTrack,
+  IRemoteAudioTrack,
   IRemoteVideoTrack,
 } from "agora-rtc-sdk-ng";
 import { XMarkIcon } from "@heroicons/react/16/solid";
@@ -50,13 +51,20 @@ async function loadAgora() {
   return AgoraRTC;
 }
 
-function stopAgent(session: CallSession) {
-  void fetch("/api/session/stop", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ agentId: session.agentId, channel: session.channel }),
-    keepalive: true,
-  }).catch((e) => console.error("Couldn't stop the agent:", e));
+/** Stops the agent, retrying once. If both tries fail, Agora stops it after its idle timeout. */
+async function stopAgent(session: CallSession, attempt = 1): Promise<void> {
+  try {
+    const res = await fetch("/api/session/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ agentId: session.agentId, channel: session.channel }),
+      keepalive: true,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    if (attempt < 2) return stopAgent(session, attempt + 1);
+    console.error("Couldn't stop the agent:", e);
+  }
 }
 
 function useRingtone(ringing: boolean) {
@@ -93,6 +101,9 @@ function ActiveCallPanel({
 }) {
   const clientRef = useRef<IAgoraRTCClient | null>(null);
   const micRef = useRef<IMicrophoneAudioTrack | null>(null);
+  const avatarAudioRef = useRef<IRemoteAudioTrack | null>(null);
+  // Set when the browser blocks the avatar's audio until the user taps (e.g. iOS Safari).
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const [avatarVideo, setAvatarVideo] = useState<IRemoteVideoTrack | null>(null);
   const [avatarReady, setAvatarReady] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
@@ -108,6 +119,7 @@ function ActiveCallPanel({
       if (user.uid !== session.avatarUid || !client || mediaType === "datachannel") return;
       await client.subscribe(user, mediaType);
       if (mediaType === "audio") {
+        avatarAudioRef.current = user.audioTrack ?? null;
         user.audioTrack?.play();
       } else if (user.videoTrack) {
         user.videoTrack.on("first-frame-decoded", () => setAvatarReady(true));
@@ -132,6 +144,7 @@ function ActiveCallPanel({
     (async () => {
       const AgoraRTC = await loadAgora();
       if (cancelled) return;
+      AgoraRTC.onAutoplayFailed = () => setSoundBlocked(true);
       client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
       clientRef.current = client;
       client.on("user-published", (user, mediaType) => {
@@ -146,6 +159,10 @@ function ActiveCallPanel({
 
     return () => {
       cancelled = true;
+      void loadAgora().then((AgoraRTC) => {
+        AgoraRTC.onAutoplayFailed = undefined;
+      });
+      avatarAudioRef.current = null;
       micRef.current?.close();
       micRef.current = null;
       clientRef.current = null;
@@ -212,6 +229,19 @@ function ActiveCallPanel({
         showVideo={avatarReady}
       />
 
+      {soundBlocked ? (
+        <Button
+          variant="secondary"
+          className="rounded-full px-5"
+          onClick={() => {
+            avatarAudioRef.current?.play();
+            setSoundBlocked(false);
+          }}
+        >
+          Tap to turn on sound
+        </Button>
+      ) : null}
+
       {avatarReady ? (
         <CallControlsBar
           micEnabled={micEnabled}
@@ -257,7 +287,13 @@ export default function AgentCallUI({ placeholderVideoUrl, className }: AgentCal
     const calc = () => {
       const headerHeight = 24;
       const bottomPadding = window.innerWidth < 640 ? 140 : 72;
-      const maxHeight = Math.floor((window.innerHeight - headerHeight - bottomPadding) * 0.96);
+      const sidePadding = 32;
+      const maxHeight = Math.floor(
+        Math.min(
+          (window.innerHeight - headerHeight - bottomPadding) * 0.96,
+          (window.innerWidth - sidePadding) / WIDGET_ASPECT_RATIO,
+        ),
+      );
       setActiveSize({ width: Math.floor(maxHeight * WIDGET_ASPECT_RATIO), height: maxHeight });
     };
     calc();
@@ -310,7 +346,7 @@ export default function AgentCallUI({ placeholderVideoUrl, className }: AgentCal
     const current = sessionRef.current;
     if (current) {
       sessionRef.current = null;
-      stopAgent(current);
+      void stopAgent(current);
     }
     setSession(null);
     if (reason) setNotice((prev) => prev ?? reason);

@@ -32,7 +32,7 @@ load_dotenv(_REPO_ROOT / ".env")
 #
 # Host the image on your app, blob storage, a CDN, etc.
 AGENT_IMAGE_URL = "https://6ammc3n5zzf5ljnz.public.blob.vercel-storage.com/inf2-image-uploads/resized-image-MsYROR20dQfBG4KOLMe0pR7t34TSB0.jpg"
-AGENT_NAME = os.getenv("AGENT_NAME")
+AGENT_NAME = (os.getenv("AGENT_NAME") or "").strip()
 if not AGENT_NAME:
     raise RuntimeError("Missing required env var: AGENT_NAME")
 

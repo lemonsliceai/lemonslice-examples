@@ -95,7 +95,9 @@ function ActiveCallPanel({
   const room = useRoomContext();
   const remoteParticipants = useRemoteParticipants();
   const avatarVideo = useAvatarVideo();
-  const [avatarReady, setAvatarReady] = useState(false);
+  const [readySignal, setReadySignal] = useState(false);
+  // The watcher can also fire on a timed fallback, so wait for the video track too.
+  const avatarReady = readySignal && avatarVideo !== null;
 
   // Keep the mic off while ringing, so nothing is said to an empty room.
   useEffect(() => {
@@ -180,14 +182,19 @@ function ActiveCallPanel({
   const [message, setMessage] = useState("");
   const agentIdentity = remoteParticipants.find(isAgentWorker)?.identity;
 
-  const handleSendMessage = useCallback(() => {
+  const handleSendMessage = useCallback(async () => {
     const text = message.trim();
     if (!text || !agentIdentity) return;
     setMessage("");
     showToast(text);
-    room.localParticipant
-      .sendText(text, { topic: TOPIC_CHAT, destinationIdentities: [agentIdentity] })
-      .catch((e) => console.error("Send message failed:", e));
+    try {
+      await room.localParticipant.sendText(text, { topic: TOPIC_CHAT, destinationIdentities: [agentIdentity] });
+    } catch (e) {
+      console.error("Send message failed:", e);
+      showToast("Couldn't send your message. Please try again.");
+      // Put it back for a retry, unless the user has started typing something else.
+      setMessage((draft) => draft || text);
+    }
   }, [message, room, agentIdentity, showToast]);
 
   return (
@@ -213,7 +220,7 @@ function ActiveCallPanel({
         <CallControlsBar
           message={message}
           onMessageChange={setMessage}
-          onSendMessage={handleSendMessage}
+          onSendMessage={() => void handleSendMessage()}
           micEnabled={micEnabled}
           micPending={micPending}
           onToggleMic={() => toggleMic()}
@@ -237,7 +244,7 @@ function ActiveCallPanel({
         </div>
       )}
 
-      <LiveKitAvatarReadyWatcher onReady={() => setAvatarReady(true)} />
+      <LiveKitAvatarReadyWatcher onReady={() => setReadySignal(true)} />
       <RoomAudioRenderer />
     </div>
   );
@@ -259,6 +266,8 @@ export default function AgentCallUI({
   const [connection, setConnection] = useState<{ token: string; serverUrl: string } | null>(null);
   const [starting, setStarting] = useState(false);
   const startingRef = useRef(false);
+  // Cleared when a call ends, so the error from leaving a room mid-connect is ignored.
+  const inCallRef = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [activeSize, setActiveSize] = useState({
     width: customActiveWidth ?? 320,
@@ -273,7 +282,13 @@ export default function AgentCallUI({
     const calc = () => {
       const headerHeight = 24;
       const bottomPadding = window.innerWidth < 640 ? 140 : 72;
-      const maxHeight = Math.floor((window.innerHeight - headerHeight - bottomPadding) * 0.96);
+      const sidePadding = 32;
+      const maxHeight = Math.floor(
+        Math.min(
+          (window.innerHeight - headerHeight - bottomPadding) * 0.96,
+          (window.innerWidth - sidePadding) / WIDGET_ASPECT_RATIO,
+        ),
+      );
       setActiveSize({ width: Math.floor(maxHeight * WIDGET_ASPECT_RATIO), height: maxHeight });
     };
     calc();
@@ -302,6 +317,7 @@ export default function AgentCallUI({
       if (!res.ok || !data.token || !data.serverUrl) {
         throw new Error(data.error ?? `Token request failed (${res.status})`);
       }
+      inCallRef.current = true;
       setConnection({ token: data.token, serverUrl: data.serverUrl });
     } catch (e) {
       console.error(e);
@@ -315,6 +331,7 @@ export default function AgentCallUI({
   // Several things can end a call at once (e.g. a failure message, then the agent leaving).
   // Keep the first reason.
   const endCall = useCallback((reason?: string) => {
+    inCallRef.current = false;
     setConnection(null);
     if (reason) setNotice((prev) => prev ?? reason);
   }, []);
@@ -329,7 +346,9 @@ export default function AgentCallUI({
   );
 
   const handleError = useCallback(
-    (e: Error) => endCall(`Connection error: ${e.message}`),
+    (e: Error) => {
+      if (inCallRef.current) endCall(`Connection error: ${e.message}`);
+    },
     [endCall],
   );
 
