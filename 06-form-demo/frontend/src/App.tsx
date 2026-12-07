@@ -2,23 +2,39 @@
 
 import { RoomAudioRenderer, RoomContext } from "@livekit/components-react";
 import { LiveKitAvatarReadyWatcher } from "@lemonsliceai/avatar/livekit-react";
-import { ConnectionState } from "livekit-client";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AgentSidebar } from "./components/AgentSidebar";
 import { Landing } from "./components/Landing";
 import { PipelineHud } from "./components/PipelineHud";
 import { PreConnectScreen } from "./components/PreConnectScreen";
-import { useLiveKitRoom } from "./useLiveKitRoom";
+import { type CallEnd, useLiveKitRoom } from "./useLiveKitRoom";
 
 /** Empty = same origin (`/api/token`). Set when the UI is hosted separately from the token API. */
 const TOKEN_URL = process.env.NEXT_PUBLIC_TOKEN_URL ?? "";
 
 type AppPhase = "preconnect" | "joining" | "demo";
 
+function connectErrorNotice(err: unknown): string {
+  if (err instanceof Error && (err.name === "NotAllowedError" || /microphone|permission/i.test(err.message))) {
+    return "Microphone access is needed for this demo. Allow it and try again.";
+  }
+  return "Couldn't start the call. Please try again.";
+}
+
+const JOIN_TIMEOUT_MS = 60_000;
+
 export default function App() {
-  const lk = useLiveKitRoom(TOKEN_URL);
   const [phase, setPhase] = useState<AppPhase>("preconnect");
-  const wasConnectedRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const handleCallEnded = useCallback(({ notice: endNotice, afterBooking }: CallEnd) => {
+    // Stay on the demo so the booking confirmation stays up; dismissing it returns to the start screen.
+    if (afterBooking) return;
+    setNotice(endNotice);
+    setPhase("preconnect");
+  }, []);
+
+  const lk = useLiveKitRoom(TOKEN_URL, handleCallEnded);
 
   useEffect(() => {
     if (phase === "joining" && lk.avatarJoined) {
@@ -26,25 +42,29 @@ export default function App() {
     }
   }, [phase, lk.avatarJoined]);
 
+  // Don't wait forever if no agent picks up the job or the avatar never appears.
+  // The agent reports its own startup failures sooner.
+  const { disconnect } = lk;
   useEffect(() => {
-    if (lk.connectionState === ConnectionState.Connected) {
-      wasConnectedRef.current = true;
-      return;
-    }
-    if (wasConnectedRef.current && lk.connectionState === ConnectionState.Disconnected) {
-      wasConnectedRef.current = false;
+    if (phase !== "joining") return;
+    const id = setTimeout(() => {
+      void disconnect();
+      setNotice("The avatar didn't start in time. Is the agent running? Please try again.");
       setPhase("preconnect");
-    }
-  }, [lk.connectionState]);
+    }, JOIN_TIMEOUT_MS);
+    return () => clearTimeout(id);
+  }, [phase, disconnect]);
 
   const handleStartDemo = useCallback(() => {
+    if (phase !== "preconnect") return;
+    setNotice(null);
     setPhase("joining");
-    const roomName = `form-demo-${Math.random().toString(36).slice(2, 9)}`;
-    void lk.connect(roomName).catch((err) => {
+    void lk.connect().catch((err) => {
       console.error(err);
+      setNotice(connectErrorNotice(err));
       setPhase("preconnect");
     });
-  }, [lk]);
+  }, [lk, phase]);
 
   const handleDisconnect = useCallback(() => {
     void lk.disconnect();
@@ -83,7 +103,7 @@ export default function App() {
           </div>
         </>
       ) : (
-        <PreConnectScreen onStart={handleStartDemo} isJoining={phase === "joining"} />
+        <PreConnectScreen onStart={handleStartDemo} isJoining={phase === "joining"} notice={notice} />
       )}
       {/* Remote agent TTS during connect (pre-demo) and in the demo — same pattern as lemonslice-examples. */}
       {lk.room ? (

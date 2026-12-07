@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ConnectionState,
+  DisconnectReason,
   Participant,
   ParticipantEvent,
   RemoteParticipant,
@@ -29,6 +30,29 @@ function newLineId(): string {
 const DEMO_TOPIC = "demo";
 /** LemonSlice RPC topic — must match plugin / docs */
 const LEMONSLICE_TOPIC = "lemonslice";
+/** Agent → browser failure notices (`startup_failure`, `pipeline_error`). */
+const LEMONSLICE_MESSAGE_TOPIC = "lemonslice/message";
+const AVATAR_IDENTITY = "lemonslice-avatar-agent";
+const CALL_ENDED_NOTICE = "The call has ended.";
+
+/** How a call ended without the user hanging up. `notice` is null for a normal client-side leave. */
+export type CallEnd = {
+  notice: string | null;
+  /** The booking was confirmed before the call ended (the confirmation modal should stay up). */
+  afterBooking: boolean;
+};
+
+function disconnectNotice(reason?: DisconnectReason): string | null {
+  switch (reason) {
+    case DisconnectReason.CLIENT_INITIATED:
+      return null;
+    case DisconnectReason.ROOM_DELETED:
+    case DisconnectReason.PARTICIPANT_REMOVED:
+      return CALL_ENDED_NOTICE;
+    default:
+      return "You were disconnected from the call. Please try again.";
+  }
+}
 
 function assignFinite(prev: PipelineTimes, patch: Partial<PipelineTimes>): PipelineTimes {
   const next = { ...prev };
@@ -103,25 +127,30 @@ const emptySidebar = (): SidebarState => ({
   ui_hint: null,
 });
 
-export function useLiveKitRoom(tokenUrl: string) {
+const emptyPipeline = (): PipelineTimes => ({
+  sttMs: null,
+  llmMs: null,
+  ttsMs: null,
+  videoMs: null,
+  gapLlmMs: null,
+  gapTtsMs: null,
+  gapVideoMs: null,
+  videoTtfbMs: null,
+});
+
+export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => void) {
   const roomRef = useRef<Room | null>(null);
   const connectBusyRef = useRef(false);
+  const bookingConfirmedRef = useRef(false);
+  const onEndedRef = useRef(onEnded);
+  onEndedRef.current = onEnded;
   const transcriptionReceivedCbRef = useRef<
     ((segments: TranscriptionSegment[], participant?: Participant) => void) | null
   >(null);
   const [room, setRoom] = useState<Room | null>(null);
   const [connectionState, setConnectionState] = useState<ConnectionState>(ConnectionState.Disconnected);
   const [sidebar, setSidebar] = useState<SidebarState>(emptySidebar);
-  const [pipeline, setPipeline] = useState<PipelineTimes>({
-    sttMs: null,
-    llmMs: null,
-    ttsMs: null,
-    videoMs: null,
-    gapLlmMs: null,
-    gapTtsMs: null,
-    gapVideoMs: null,
-    videoTtfbMs: null,
-  });
+  const [pipeline, setPipeline] = useState<PipelineTimes>(emptyPipeline);
   /** LemonSlice avatar ready — signaled by `LiveKitAvatarReadyWatcher`. */
   const [avatarJoined, setAvatarJoined] = useState(false);
   const markAvatarReady = useCallback(() => setAvatarJoined(true), []);
@@ -153,54 +182,71 @@ export function useLiveKitRoom(tokenUrl: string) {
     };
   }, [room]);
 
+  /** Detach handlers and leave. Callers clear `roomRef` first so the Disconnected event is ignored. */
+  const releaseRoom = useCallback(async (r: Room) => {
+    if (transcriptionReceivedCbRef.current) {
+      r.off(RoomEvent.TranscriptionReceived, transcriptionReceivedCbRef.current);
+      transcriptionReceivedCbRef.current = null;
+    }
+    try {
+      r.unregisterTextStreamHandler(TRANSCRIPTION_TOPIC);
+    } catch {
+      /* no handler registered */
+    }
+    await r.disconnect();
+  }, []);
+
   const disconnect = useCallback(async () => {
     setAvatarJoined(false);
     const r = roomRef.current;
-    if (r) {
-      if (transcriptionReceivedCbRef.current) {
-        r.off(RoomEvent.TranscriptionReceived, transcriptionReceivedCbRef.current);
-        transcriptionReceivedCbRef.current = null;
-      }
-      try {
-        r.unregisterTextStreamHandler(TRANSCRIPTION_TOPIC);
-      } catch {
-        /* no handler registered */
-      }
-    }
     roomRef.current = null;
+    bookingConfirmedRef.current = false;
     setRoom(null);
     setTranscript([]);
     setInterim({});
-    if (r) await r.disconnect();
+    if (r) await releaseRoom(r);
     setConnectionState(ConnectionState.Disconnected);
     setSidebar(emptySidebar());
-    setPipeline({
-      sttMs: null,
-      llmMs: null,
-      ttsMs: null,
-      videoMs: null,
-      gapLlmMs: null,
-      gapTtsMs: null,
-      gapVideoMs: null,
-      videoTtfbMs: null,
-    });
-  }, []);
+    setPipeline(emptyPipeline());
+  }, [releaseRoom]);
 
-  const connect = useCallback(async (roomName: string) => {
+  /**
+   * The call ended from the far side (agent error, avatar left, room deleted, network).
+   * Keeps sidebar/transcript so a just-confirmed booking can still be shown; `disconnect()` clears them.
+   */
+  const endCall = useCallback(
+    (r: Room, notice: string | null) => {
+      if (roomRef.current !== r) return;
+      roomRef.current = null;
+      setAvatarJoined(false);
+      setRoom(null);
+      setInterim({});
+      setConnectionState(ConnectionState.Disconnected);
+      onEndedRef.current?.({ notice, afterBooking: bookingConfirmedRef.current });
+      void releaseRoom(r);
+    },
+    [releaseRoom],
+  );
+
+  const connect = useCallback(async () => {
     if (roomRef.current || connectBusyRef.current) return;
     connectBusyRef.current = true;
+    let createdRoom: Room | null = null;
     try {
-      const params = new URLSearchParams({
-        room: roomName,
-        identity: `web-${Math.random().toString(36).slice(2, 10)}`,
-      });
       const base = tokenUrl.replace(/\/$/, "");
       const tokenEndpoint = base ? `${base}/api/token` : "/api/token";
-      const res = await fetch(`${tokenEndpoint}?${params.toString()}`);
+      const res = await fetch(tokenEndpoint, { cache: "no-store" });
       if (!res.ok) throw new Error(`token ${res.status}`);
       const { token, url } = (await res.json()) as { token: string; url: string };
 
+      bookingConfirmedRef.current = false;
+      setTranscript([]);
+      setInterim({});
+      setSidebar(emptySidebar());
+      setPipeline(emptyPipeline());
+
       const nextRoom = new Room({ adaptiveStream: true, dynacast: true });
+      createdRoom = nextRoom;
       roomRef.current = nextRoom;
       setRoom(nextRoom);
 
@@ -209,6 +255,15 @@ export function useLiveKitRoom(tokenUrl: string) {
         try {
           parsed = JSON.parse(new TextDecoder().decode(payload));
         } catch {
+          return;
+        }
+
+        if (topic === LEMONSLICE_MESSAGE_TOPIC) {
+          const o = parsed as Record<string, unknown>;
+          if (o.type === "startup_failure" || o.type === "pipeline_error") {
+            const message = typeof o.message === "string" && o.message ? o.message : "The agent ran into a problem.";
+            endCall(nextRoom, message);
+          }
           return;
         }
 
@@ -229,6 +284,9 @@ export function useLiveKitRoom(tokenUrl: string) {
         if (topic !== DEMO_TOPIC) return;
         const msg = parsed as Record<string, unknown>;
         if (msg.type === "state") {
+          bookingConfirmedRef.current = Boolean(
+            msg.stage === "done" && msg.confirmed && msg.email && msg.selected_date && msg.selected_slot,
+          );
           setSidebar({
             stage: (msg.stage as DemoStage) || "intro",
             email: (msg.email as string) ?? null,
@@ -244,7 +302,13 @@ export function useLiveKitRoom(tokenUrl: string) {
       };
 
       nextRoom.on(RoomEvent.DataReceived, onData);
-      nextRoom.on(RoomEvent.ConnectionStateChanged, () => setConnectionState(nextRoom.state));
+      nextRoom.on(RoomEvent.ConnectionStateChanged, () => {
+        if (roomRef.current === nextRoom) setConnectionState(nextRoom.state);
+      });
+      nextRoom.on(RoomEvent.Disconnected, (reason?: DisconnectReason) => endCall(nextRoom, disconnectNotice(reason)));
+      nextRoom.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
+        if (p.identity === AVATAR_IDENTITY) endCall(nextRoom, CALL_ENDED_NOTICE);
+      });
 
       // User STT: RoomIO forwards via legacy publish_transcription → TranscriptionReceived only.
       // Agent text: lk.transcription streams (avatar replaces mic so legacy agent captions often have no track_id).
@@ -305,16 +369,20 @@ export function useLiveKitRoom(tokenUrl: string) {
       });
 
       await nextRoom.connect(url, token);
-      setConnectionState(nextRoom.state);
+      if (roomRef.current === nextRoom) setConnectionState(nextRoom.state);
 
       await nextRoom.startAudio();
 
       const mic = await nextRoom.localParticipant.setMicrophoneEnabled(true);
       if (!mic) throw new Error("Microphone permission denied");
+    } catch (err) {
+      // Leave the room (the agent and avatar would otherwise keep running) so Start can retry.
+      if (createdRoom && roomRef.current === createdRoom) await disconnect();
+      throw err;
     } finally {
       connectBusyRef.current = false;
     }
-  }, [tokenUrl]);
+  }, [tokenUrl, disconnect, endCall]);
 
   const sendUiEvent = useCallback(async (payload: Record<string, unknown>) => {
     const r = roomRef.current;

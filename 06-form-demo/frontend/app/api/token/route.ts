@@ -1,10 +1,14 @@
-import { NextRequest, NextResponse } from "next/server";
+import { randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
 import { AccessToken, RoomAgentDispatch, RoomConfiguration } from "livekit-server-sdk";
 
 /** Same value as agent `LIVEKIT_AGENT_NAME` — requests this worker via explicit dispatch. */
 const DEFAULT_AGENT_NAME = "form-demo";
 
-export async function GET(request: NextRequest) {
+// Every request must mint a fresh room + token; never prerender or cache this route.
+export const dynamic = "force-dynamic";
+
+export async function GET() {
   const livekitUrl = process.env.LIVEKIT_URL;
   const apiKey = process.env.LIVEKIT_API_KEY;
   const apiSecret = process.env.LIVEKIT_API_SECRET;
@@ -17,9 +21,9 @@ export async function GET(request: NextRequest) {
     );
   }
 
-  const roomName = request.nextUrl.searchParams.get("room") ?? "demo";
-  const identity =
-    request.nextUrl.searchParams.get("identity") ?? `user-${Math.random().toString(36).slice(2, 10)}`;
+  // Room and identity are always generated here so a caller can't mint a token into someone else's room.
+  const roomName = `form-demo-${randomBytes(8).toString("hex")}`;
+  const identity = `web-${randomBytes(6).toString("hex")}`;
 
   const at = new AccessToken(apiKey, apiSecret, { identity });
   at.addGrant({
