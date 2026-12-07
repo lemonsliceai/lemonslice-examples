@@ -1,20 +1,20 @@
 {
-  "name": "realtime-agent",
-  "private": false,
+  "name": "lemonslice-hosted-daily-app",
+  "private": true,
   "version": "0.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "format": "prettier --write \"src/**/*.{js,jsx,ts,tsx,json,css}\"",
     "start": "concurrently \"pnpm dev\" \"pnpm backend\"",
-    "backend": "uvicorn backend.server:app --reload --host 0.0.0.0 --port 3000"
+    "backend": "uvicorn backend.server:app --reload --host 0.0.0.0 --port 3000",
+    "build": "vite build"
   },
   "dependencies": {
-    "@daily-co/daily-js": "^0.85.0",
-    "@daily-co/daily-react": "^0.24.0",
+    "@daily-co/daily-js": "^0.95.0",
+    "@daily-co/daily-react": "^0.26.1",
     "@lemonsliceai/avatar": "^0.1.0",
     "@tailwindcss/vite": "^4.1.18",
-    "jotai": "^2.16.0",
     "lucide-react": "^0.562.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
@@ -28,6 +28,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
     "autoprefixer": "^10.4.23",
+    "concurrently": "^9.1.2",
     "eslint": "^9.39.1",
     "eslint-plugin-react-hooks": "^7.0.1",
     "eslint-plugin-react-refresh": "^0.4.24",
@@ -35,7 +36,6 @@
     "postcss": "^8.5.6",
     "prettier": "^3.0.0",
     "prettier-plugin-tailwindcss": "^0.5.0",
-    "concurrently": "^9.1.2",
     "tailwindcss": "^4.1.18",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
