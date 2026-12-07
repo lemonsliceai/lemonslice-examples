@@ -96,7 +96,7 @@ async def create_bridge_session() -> dict:
     }
 
 
-@app.delete("/api/session/{bridge_id}", status_code=204)
+@app.delete("/api/session/{bridge_id}", status_code=204, response_model=None)
 async def release_bridge_session(bridge_id: str) -> None:
     """Terminates a session the browser gave up on before connecting to it."""
     await _release(bridge_id, "released")

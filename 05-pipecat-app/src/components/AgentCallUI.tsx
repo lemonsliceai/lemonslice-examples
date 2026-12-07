@@ -166,11 +166,23 @@ function AgentCallUIInner({
     return () => window.removeEventListener("resize", calc);
   }, [customActiveWidth, customActiveHeight]);
 
+  const callObjectRef = useRef(callObject);
+  useEffect(() => {
+    callObjectRef.current = callObject;
+  }, [callObject]);
+
   // Unmount only (refs, no deps), so StrictMode remounts don't end a call that doesn't exist.
   useEffect(() => {
     return () => {
-      const sessionId = sessionIdRef.current;
-      if (sessionId) void deleteSession(sessionId, true);
+      if (callActiveRef.current) {
+        callActiveRef.current = false;
+        // A start still waiting on /api/session then deletes its session instead of joining.
+        callGenerationRef.current += 1;
+        void callObjectRef.current?.leave().catch(() => {});
+        const sessionId = sessionIdRef.current;
+        sessionIdRef.current = null;
+        if (sessionId) void deleteSession(sessionId, true);
+      }
       if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
   }, []);

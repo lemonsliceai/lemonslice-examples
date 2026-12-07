@@ -141,6 +141,8 @@ const emptyPipeline = (): PipelineTimes => ({
 export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => void) {
   const roomRef = useRef<Room | null>(null);
   const connectBusyRef = useRef(false);
+  /** Bumped by disconnect() so an in-flight connect() knows it was cancelled. */
+  const connectAttemptRef = useRef(0);
   const bookingConfirmedRef = useRef(false);
   const onEndedRef = useRef(onEnded);
   onEndedRef.current = onEnded;
@@ -197,6 +199,8 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
   }, []);
 
   const disconnect = useCallback(async () => {
+    connectAttemptRef.current += 1;
+    connectBusyRef.current = false;
     setAvatarJoined(false);
     const r = roomRef.current;
     roomRef.current = null;
@@ -231,6 +235,7 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
   const connect = useCallback(async () => {
     if (roomRef.current || connectBusyRef.current) return;
     connectBusyRef.current = true;
+    const attempt = ++connectAttemptRef.current;
     let createdRoom: Room | null = null;
     try {
       const base = tokenUrl.replace(/\/$/, "");
@@ -238,6 +243,8 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
       const res = await fetch(tokenEndpoint, { cache: "no-store" });
       if (!res.ok) throw new Error(`token ${res.status}`);
       const { token, url } = (await res.json()) as { token: string; url: string };
+      // Cancelled (e.g. the join timed out) while fetching the token: don't create a room.
+      if (attempt !== connectAttemptRef.current) return;
 
       bookingConfirmedRef.current = false;
       setTranscript([]);
@@ -376,11 +383,13 @@ export function useLiveKitRoom(tokenUrl: string, onEnded?: (end: CallEnd) => voi
       const mic = await nextRoom.localParticipant.setMicrophoneEnabled(true);
       if (!mic) throw new Error("Microphone permission denied");
     } catch (err) {
+      // A cancelled attempt was already cleaned up by disconnect().
+      if (attempt !== connectAttemptRef.current) return;
       // Leave the room (the agent and avatar would otherwise keep running) so Start can retry.
       if (createdRoom && roomRef.current === createdRoom) await disconnect();
       throw err;
     } finally {
-      connectBusyRef.current = false;
+      if (attempt === connectAttemptRef.current) connectBusyRef.current = false;
     }
   }, [tokenUrl, disconnect, endCall]);
 
