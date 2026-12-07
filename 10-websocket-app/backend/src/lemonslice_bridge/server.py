@@ -6,8 +6,10 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 import uuid
+from collections import deque
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,7 +19,12 @@ from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.bridge import AudioBridge, InterruptSource
 from lemonslice_bridge.elevenlabs import ElevenLabsError
-from lemonslice_bridge.lemonslice import LemonSliceError, LemonSliceSession, create_session
+from lemonslice_bridge.lemonslice import (
+    LemonSliceError,
+    LemonSliceSession,
+    create_session,
+    terminate_session,
+)
 from lemonslice_bridge.rooms import create_livekit_room
 
 EXAMPLE_ROOT = Path(__file__).resolve().parents[3]
@@ -30,24 +37,34 @@ logging.basicConfig(
 )
 logger = logging.getLogger("lemonslice_bridge.server")
 
-SESSION_CLAIM_TIMEOUT_SECONDS = 300
-
-app = FastAPI(title="ElevenLabs x LemonSlice avatar bridge")
+# An unclaimed session would otherwise idle (and bill) until LemonSlice's own
+# idle timeout, so terminate it once the browser has had a fair chance to connect.
+SESSION_CLAIM_TIMEOUT_SECONDS = 60
+MAX_QUEUED_BROWSER_EVENTS = 256
 
 
 @dataclass
 class PendingSession:
     session: LemonSliceSession
-    created_at: float
+    expiry: asyncio.TimerHandle
 
 
 _pending: dict[str, PendingSession] = {}
+_background_tasks: set[asyncio.Task] = set()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    yield
+    pending = list(_pending)
+    await asyncio.gather(*(_release(bridge_id, "unclaimed at shutdown") for bridge_id in pending))
+
+
+app = FastAPI(title="ElevenLabs x LemonSlice avatar bridge", lifespan=lifespan)
 
 
 @app.post("/api/session")
 async def create_bridge_session() -> dict:
-    _expire_stale_sessions()
-
     try:
         room = create_livekit_room()
         session = await create_session(room)
@@ -59,7 +76,10 @@ async def create_bridge_session() -> dict:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     bridge_id = uuid.uuid4().hex
-    _pending[bridge_id] = PendingSession(session=session, created_at=time.monotonic())
+    expiry = asyncio.get_running_loop().call_later(
+        SESSION_CLAIM_TIMEOUT_SECONDS, _release_in_background, bridge_id, "unclaimed"
+    )
+    _pending[bridge_id] = PendingSession(session=session, expiry=expiry)
     logger.info(
         "Session %s ready (LemonSlice %s, LiveKit room %s)",
         bridge_id,
@@ -76,60 +96,136 @@ async def create_bridge_session() -> dict:
     }
 
 
-def _expire_stale_sessions() -> None:
-    cutoff = time.monotonic() - SESSION_CLAIM_TIMEOUT_SECONDS
-    for bridge_id in [key for key, value in _pending.items() if value.created_at < cutoff]:
-        logger.info("Discarding unclaimed session %s", bridge_id)
-        _pending.pop(bridge_id, None)
+@app.delete("/api/session/{bridge_id}", status_code=204, response_model=None)
+async def release_bridge_session(bridge_id: str) -> None:
+    """Terminates a session the browser gave up on before connecting to it."""
+    await _release(bridge_id, "released")
+
+
+def _claim(bridge_id: str) -> LemonSliceSession | None:
+    pending = _pending.pop(bridge_id, None)
+    if pending is None:
+        return None
+    pending.expiry.cancel()
+    return pending.session
+
+
+async def _release(bridge_id: str, why: str) -> None:
+    session = _claim(bridge_id)
+    if session is None:
+        return
+    logger.info("Terminating %s session %s", why, bridge_id)
+    await terminate_session(session)
+
+
+def _release_in_background(bridge_id: str, why: str) -> None:
+    task = asyncio.create_task(_release(bridge_id, why))
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+
+
+class BrowserEvents:
+    """Queues events for the browser so a slow or backgrounded tab never stalls
+    the audio path that emits them."""
+
+    def __init__(self, websocket: WebSocket) -> None:
+        self._websocket = websocket
+        self._events: deque[dict] = deque()
+        self._wakeup = asyncio.Event()
+        self._drained = asyncio.Event()
+        self._drained.set()
+        self._task = asyncio.create_task(self._run(), name="browser-events")
+
+    def emit(self, event: dict) -> None:
+        if len(self._events) >= MAX_QUEUED_BROWSER_EVENTS:
+            self._drop_one()
+        self._events.append(event)
+        self._drained.clear()
+        self._wakeup.set()
+
+    async def aclose(self, timeout: float = 2.0) -> None:
+        """Flushes queued events, such as why the call ended, then stops."""
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self._drained.wait(), timeout)
+        self._task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await self._task
+
+    def _drop_one(self) -> None:
+        # Tunnel traffic only feeds the debug log; lifecycle events must survive.
+        for index, event in enumerate(self._events):
+            if event.get("type") == "tunnel_message":
+                del self._events[index]
+                return
+        self._events.popleft()
+
+    async def _run(self) -> None:
+        while True:
+            await self._wakeup.wait()
+            self._wakeup.clear()
+            while self._events:
+                await _send(self._websocket, self._events.popleft())
+            self._drained.set()
 
 
 @app.websocket("/api/bridge/{bridge_id}")
 async def bridge_socket(websocket: WebSocket, bridge_id: str) -> None:
     await websocket.accept()
 
-    pending = _pending.pop(bridge_id, None)
-    if pending is None:
+    session = _claim(bridge_id)
+    if session is None:
         await _send(websocket, {"type": "error", "message": "Unknown or already-claimed session"})
         await websocket.close(code=4404)
         return
 
-    send_lock = asyncio.Lock()
-
-    async def emit(event: dict) -> None:
-        async with send_lock:
-            await _send(websocket, event)
-
-    bridge = AudioBridge(pending.session, emit)
+    events = BrowserEvents(websocket)
+    bridge = AudioBridge(session, events.emit)
+    close_code = 1000
 
     try:
-        await bridge.start()
-    except KeyError as exc:
-        message = f"Missing environment variable {exc.args[0]}"
-        logger.warning("Session %s failed to start: %s", bridge_id, message)
-        await emit({"type": "error", "message": message})
-        await bridge.aclose()
-        await websocket.close(code=1011)
-        return
-    except (ElevenLabsError, LemonSliceError) as exc:
-        logger.warning("Session %s failed to start: %s", bridge_id, exc)
-        await emit({"type": "error", "message": str(exc)})
-        await bridge.aclose()
-        await websocket.close(code=1011)
-        return
+        try:
+            await bridge.start()
+        except KeyError as exc:
+            message = f"Missing environment variable {exc.args[0]}"
+            logger.warning("Session %s failed to start: %s", bridge_id, message)
+            events.emit({"type": "error", "message": message})
+            close_code = 1011
+            return
+        except (ElevenLabsError, LemonSliceError) as exc:
+            logger.warning("Session %s failed to start: %s", bridge_id, exc)
+            events.emit({"type": "error", "message": str(exc)})
+            close_code = 1011
+            return
 
-    await emit({"type": "bridge_ready", "sample_rate": BRIDGE_SAMPLE_RATE})
-
-    try:
-        await _receive_loop(websocket, bridge)
-    except WebSocketDisconnect:
-        logger.info("Session %s: browser disconnected", bridge_id)
-    except Exception:
-        logger.exception("Session %s failed", bridge_id)
+        events.emit({"type": "bridge_ready", "sample_rate": BRIDGE_SAMPLE_RATE})
+        await _run_until_closed(websocket, bridge, bridge_id)
     finally:
         await bridge.aclose()
-        logger.info("Session %s closed", bridge_id)
+        await events.aclose()
         with contextlib.suppress(Exception):
-            await websocket.close()
+            await websocket.close(code=close_code)
+        logger.info("Session %s closed", bridge_id)
+
+
+async def _run_until_closed(websocket: WebSocket, bridge: AudioBridge, bridge_id: str) -> None:
+    """Runs until the browser disconnects or ElevenLabs or LemonSlice ends the call."""
+    receive = asyncio.create_task(_receive_loop(websocket, bridge))
+    ended = asyncio.create_task(bridge.wait_ended())
+    try:
+        done, _ = await asyncio.wait({receive, ended}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in (receive, ended):
+            task.cancel()
+        await asyncio.gather(receive, ended, return_exceptions=True)
+
+    if receive not in done:
+        logger.info("Session %s: the agent or avatar ended the call", bridge_id)
+        return
+    error = receive.exception()
+    if isinstance(error, WebSocketDisconnect):
+        logger.info("Session %s: browser disconnected", bridge_id)
+    elif error is not None:
+        logger.error("Session %s failed", bridge_id, exc_info=error)
 
 
 async def _receive_loop(websocket: WebSocket, bridge: AudioBridge) -> None:

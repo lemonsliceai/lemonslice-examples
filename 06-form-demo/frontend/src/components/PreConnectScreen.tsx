@@ -10,9 +10,11 @@ type Props = {
   onStart: () => void;
   /** Connecting to the room and waiting for avatar readiness via `LiveKitAvatarReadyWatcher`. */
   isJoining: boolean;
+  /** Why the last call ended or failed to start, if not a normal hang-up. */
+  notice?: string | null;
 };
 
-export function PreConnectScreen({ onStart, isJoining }: Props) {
+export function PreConnectScreen({ onStart, isJoining, notice }: Props) {
   const [frameIndex, setFrameIndex] = useState(0);
 
   useEffect(() => {
@@ -36,6 +38,11 @@ export function PreConnectScreen({ onStart, isJoining }: Props) {
           This agent can dynamically fill out forms for you. Try asking the agent to schedule a demo.
         </p>
         <p className="text-sm font-medium leading-5 block min-[950px]:hidden">Your screen is too small for this demo. Please use a larger screen.</p>
+        {notice && !isJoining ? (
+          <p role="status" className="m-0 text-sm font-medium leading-5 text-danger">
+            {notice}
+          </p>
+        ) : null}
       </section>
 
       <div className="flex flex-wrap items-center justify-center gap-2">

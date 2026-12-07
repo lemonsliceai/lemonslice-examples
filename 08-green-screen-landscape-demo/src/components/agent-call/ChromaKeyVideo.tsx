@@ -26,13 +26,15 @@ export function ChromaKeyVideo({ track, className }: ChromaKeyVideoProps) {
     let renderer: ReturnType<typeof createChromaKeyRenderer> | null = null;
     let ro: ResizeObserver | null = null;
     let started = false;
+    let disposed = false;
 
     track.attach(video);
     video.playsInline = true;
     video.muted = true;
 
     const startRenderer = () => {
-      if (started) return;
+      // play() can settle after cleanup; don't start a render loop nothing will stop.
+      if (started || disposed) return;
       started = true;
       try {
         renderer = createChromaKeyRenderer(canvas, CHROMA_KEY_OPTIONS);
@@ -70,6 +72,7 @@ export function ChromaKeyVideo({ track, className }: ChromaKeyVideoProps) {
     void video.play().then(onReady).catch(onReady);
 
     return () => {
+      disposed = true;
       video.removeEventListener("loadeddata", onReady);
       ro?.disconnect();
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current);

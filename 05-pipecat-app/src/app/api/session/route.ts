@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { BACKEND_BASE_URL } from "@/lib/pipecat-backend";
 const DAILY_API_KEY = process.env.DAILY_API_KEY;
 const DAILY_API_BASE_URL = "https://api.daily.co/v1";
@@ -93,6 +93,7 @@ export async function POST() {
 
     cleanupRoomName = null;
     return NextResponse.json({
+      session_id: payload.session_id,
       room_url: payload.room_url ?? roomUrl,
       token,
     });
@@ -108,19 +109,21 @@ export async function POST() {
   }
 }
 
-export async function DELETE() {
+export async function DELETE(request: NextRequest) {
+  const body = await request.json().catch(() => ({}));
+  const sessionId = typeof body?.session_id === "string" ? body.session_id : "";
+  if (!sessionId) {
+    return NextResponse.json({ error: "session_id is required" }, { status: 400 });
+  }
+
   try {
-    const response = await fetch(`${BACKEND_BASE_URL}/session`, {
+    const response = await fetch(`${BACKEND_BASE_URL}/session/${encodeURIComponent(sessionId)}`, {
       method: "DELETE",
       cache: "no-store",
     });
 
     const payload = await response.json();
-    if (!response.ok) {
-      return NextResponse.json(payload, { status: response.status });
-    }
-
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, { status: response.status });
   } catch (error) {
     return NextResponse.json(
       {

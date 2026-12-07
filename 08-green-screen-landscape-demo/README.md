@@ -28,13 +28,12 @@ https://github.com/user-attachments/assets/aef009dd-9e55-4b46-93f4-36ab975ef191
 
    | Variable(s)                                            | Used by                                                                                            |
    | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-   | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Next token route and agent room connection.                                                        |
+   | `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Next token route, agent room connection, and **LiveKit Inference** (STT + LLM + TTS)               |
    | `LIVEKIT_AGENT_NAME`                                   | LiveKit worker registration / dispatch name.                                                       |
    | `AGENT_IMAGE_URL`                                      | Avatar reference image for the agent worker.                                                        |
    | `LEMONSLICE_API_KEY`                                   | Find this in your [Developer Portal](https://lemonslice.com/developers).                       |
-   | `ELEVENLABS_VOICE_ID`, `ELEVEN_API_KEY`                | ElevenLabs voice and API key for TTS (`eleven_flash_v2_5`).                                        |
 
-   **Video ready** — The UI uses [`@lemonsliceai/avatar`](https://www.npmjs.com/package/@lemonsliceai/avatar) to signal when the avatar is ready to be displayed.
+   **Video ready** — The UI uses [`@lemonsliceai/avatar`](https://www.npmjs.com/package/@lemonsliceai/avatar) to signal when the avatar is ready to be displayed. The call flow (ringing, cancel, startup failures, ending) is the same as in [03-livekit-app-python](../03-livekit-app-python/).
 
 2. **Install** — install [uv](https://docs.astral.sh/uv/getting-started/installation/) first, then:
 
@@ -105,8 +104,7 @@ avatar = lemonslice.AvatarSession(
     agent_image_url=AGENT_IMAGE_URL,
     agent_prompt="A person talking.",
     aspect_ratio="1x1",
-    # Recommended. Adapts video quality to each viewer's bandwidth
-    simulcast=True,
+    **avatar_video_options(metadata.get("supports_vp9") is True),
 )
 ```
 

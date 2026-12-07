@@ -114,7 +114,7 @@ export function AgentSidebar({
       ev.preventDefault();
       const fallbackIso = pickIso || week[0]?.iso || new Date().toISOString().slice(0, 10);
       showFinishedDemo({
-        email: sidebar.email ?? "bryce@lemonslice.com",
+        email: sidebar.email ?? "support@lemonslice.com",
         selected_date: sidebar.selected_date ?? fallbackIso,
         selected_slot: sidebar.selected_slot ?? pickSlot ?? SLOT_OPTIONS[0]?.label ?? "1:00 pm",
       });

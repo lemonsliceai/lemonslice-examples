@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const projectRoot = path.dirname(fileURLToPath(import.meta.url));
 
 const nextConfig: NextConfig = {
-  // Avoid picking up a parent `package-lock.json` when `/Users/bryceli/dev` has one.
+  // Use this folder as the root even if a parent folder has its own lockfile.
   turbopack: { root: projectRoot },
 };
 

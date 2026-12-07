@@ -28,9 +28,8 @@ cp .env.example .env.local
 - `LEMONSLICE_API_KEY`
 - `DAILY_API_KEY`
 - `DEEPGRAM_API_KEY`
-- `GROQ_API_KEY`
-- `ELEVENLABS_API_KEY`
-- `ELEVENLABS_VOICE_ID`
+- `OPENAI_API_KEY`
+- `CARTESIA_API_KEY`
 
 3. Install dependencies:
 
@@ -52,16 +51,32 @@ npm run dev:all
 
 Open [http://localhost:3000](http://localhost:3000).
 
-## Important: Pipecat from source
+## Pipecat version
 
-This example installs `pipecat-ai` from GitHub source in `agent/pyproject.toml`. The pinned commit includes updates (e.g. registered `on_avatar_connect` events) that are not available in the latest pipecat release (v0.0.108 at the time of this writing).
+`agent/pyproject.toml` requires `pipecat-ai>=1.18.0` from PyPI. The TTS output, the pipeline output and the avatar session (`audio_sample_rate`) all run at 24 kHz, the `LemonSliceNewSessionRequest` default in that release.
+
+## Models
+
+The agent uses the same providers as the [Pipecat quickstart](https://docs.pipecat.ai/getting-started/quickstart): Deepgram for speech-to-text, OpenAI for the LLM and Cartesia for the voice. The LLM is `gpt-4.1-mini`, which starts replying sooner than larger models. Change `OPENAI_MODEL` or `CARTESIA_VOICE_ID` in `agent/src/server.py` to try others; Pipecat supports many other providers.
 
 ## How it works
 
 1. Frontend calls `POST /api/session`.
 2. Next.js route creates a Daily room and meeting token using Daily REST API.
 3. Next.js sends `daily_room_url` + `daily_token` to `agent` (`POST /session`).
-4. Agent starts `LemonSliceTransport` with those Daily values in `LemonSliceNewSessionRequest`.
-5. Next.js returns `{ room_url, token }`; frontend joins that room with Daily.
-6. Frontend text composer calls `POST /api/message`, which queues a user text turn in Pipecat.
-7. On hangup, frontend calls `DELETE /api/session`, which cancels the running Pipecat task.
+4. Agent starts a Pipecat pipeline with `LemonSliceTransport`, passing those Daily values in `LemonSliceNewSessionRequest`. It waits until the LemonSlice session exists and the bot has joined the room, and returns an error if setup fails.
+5. Next.js returns `{ session_id, room_url, token }`; frontend joins that room with Daily.
+6. Frontend text composer calls `POST /api/message` with `session_id`, which queues a user text turn in that session's pipeline.
+7. On hangup, frontend calls `DELETE /api/session` with `session_id`, which cancels that session's pipeline. A session also ends when the user or the avatar leaves the room.
+
+Each call gets its own session, so several visitors or tabs can talk to the agent at once.
+
+### Agent API
+
+| Endpoint | Body | What it does |
+| --- | --- | --- |
+| `POST /session` | `{ daily_room_url, daily_token }` | Starts a session and returns `{ session_id, room_url }` |
+| `POST /message` | `{ session_id, message }` | Sends a typed user turn to that session |
+| `DELETE /session/{session_id}` | | Ends that session |
+
+The Next.js routes reach the agent at `PIPECAT_BACKEND_URL` (default `http://127.0.0.1:7860`).

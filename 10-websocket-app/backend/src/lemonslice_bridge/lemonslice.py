@@ -10,11 +10,13 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from urllib.parse import urljoin
 
 import httpx
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE, pcm16_duration_ms
 from lemonslice_bridge.rooms import LiveKitRoom
 
 logger = logging.getLogger(__name__)
@@ -33,6 +35,7 @@ class LemonSliceError(RuntimeError):
 class LemonSliceSession:
     session_id: str
     websocket_address: str
+    control_url: str
 
 
 async def create_session(room: LiveKitRoom) -> LemonSliceSession:
@@ -43,6 +46,8 @@ async def create_session(room: LiveKitRoom) -> LemonSliceSession:
             "livekit_token": room.avatar_token,
         },
         "agent_image_url": AGENT_IMAGE_URL,
+        # Must match the sampleRate of the audio frames the bridge sends.
+        "audio_sample_rate": BRIDGE_SAMPLE_RATE,
     }
 
     async with httpx.AsyncClient(timeout=90.0) as client:
@@ -68,10 +73,54 @@ async def create_session(room: LiveKitRoom) -> LemonSliceSession:
     websocket_address = data.get("websocket_address")
     if not websocket_address:
         raise LemonSliceError("LemonSlice session response is missing websocket_address")
+
+    session_id = data.get("session_id", "")
+    control_url = data.get("control_url")
+    if control_url:
+        control_url = urljoin(LEMONSLICE_SESSIONS_URL, control_url)
+    elif session_id:
+        control_url = f"{LEMONSLICE_SESSIONS_URL}/{session_id}/control"
+    if data.get("edited_image_url"):
+        logger.info(
+            "LemonSlice session %s uses an edited avatar image: %s",
+            session_id,
+            data["edited_image_url"],
+        )
+
     return LemonSliceSession(
-        session_id=data.get("session_id", ""),
+        session_id=session_id,
         websocket_address=websocket_address,
+        control_url=control_url or "",
     )
+
+
+async def terminate_session(session: LemonSliceSession) -> None:
+    """Ends a session through the control API, for when there is no tunnel to send terminate on."""
+    if not session.control_url:
+        logger.warning("Cannot terminate LemonSlice session %s: no control URL", session.session_id)
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.post(
+                session.control_url,
+                headers={
+                    "X-API-Key": os.environ["LEMONSLICE_API_KEY"],
+                    "Content-Type": "application/json",
+                },
+                json={"event": "terminate"},
+            )
+    except (httpx.HTTPError, KeyError) as exc:
+        logger.warning("Could not terminate LemonSlice session %s: %s", session.session_id, exc)
+        return
+    if response.status_code >= 400:
+        # Expected when the session already ended, e.g. after its idle timeout.
+        logger.info(
+            "LemonSlice did not terminate session %s: %s",
+            session.session_id,
+            _error_detail(response),
+        )
+    else:
+        logger.info("Terminated LemonSlice session %s", session.session_id)
 
 
 def _error_detail(response: httpx.Response) -> str:
@@ -91,7 +140,7 @@ class LemonSliceTunnel:
         address: str,
         *,
         on_event: Callable[[dict], Awaitable[None]],
-        on_message: Callable[[str, dict], Awaitable[None]],
+        on_message: Callable[[str, dict], None],
         on_closed: Callable[[str], Awaitable[None]],
     ) -> None:
         self._address = address
@@ -101,6 +150,11 @@ class LemonSliceTunnel:
         self._websocket: websockets.ClientConnection | None = None
         self._receive_task: asyncio.Task | None = None
         self._send_lock = asyncio.Lock()
+        # Audio frames are reported to on_message as one summary per run
+        # rather than one message per frame.
+        self._unreported_frames = 0
+        self._unreported_ms = 0.0
+        self._unreported_rate = 0
 
     async def connect(self) -> None:
         try:
@@ -109,24 +163,31 @@ class LemonSliceTunnel:
             raise LemonSliceError(f"Could not open the LemonSlice tunnel: {exc}") from exc
         self._receive_task = asyncio.create_task(self._receive_loop(), name="lemonslice-receive")
 
-    async def send_audio(self, pcm16: bytes, sample_rate: int) -> None:
-        await self._send(
+    async def send_audio(self, pcm16: bytes, sample_rate: int) -> bool:
+        sent = await self._send(
             {
                 "command": "audio",
                 "audio": base64.b64encode(pcm16).decode("ascii"),
                 "sampleRate": sample_rate,
                 "encoding": "PCM16",
-            }
+            },
+            report=False,
         )
+        if sent:
+            self._unreported_frames += 1
+            self._unreported_ms += pcm16_duration_ms(pcm16, sample_rate)
+            self._unreported_rate = sample_rate
+        return sent
 
-    async def send_audio_end(self) -> None:
-        await self._send({"command": "audio_end"})
+    async def send_audio_end(self) -> bool:
+        return await self._send({"command": "audio_end"})
 
-    async def send_interrupt(self) -> None:
-        await self._send({"command": "interrupt"})
+    async def send_interrupt(self) -> bool:
+        return await self._send({"command": "interrupt"})
 
-    async def send_terminate(self) -> None:
-        await self._send({"command": "terminate"})
+    async def send_terminate(self) -> bool:
+        """Returns False when the tunnel is already gone and nothing was sent."""
+        return await self._send({"command": "terminate"})
 
     async def aclose(self) -> None:
         if self._receive_task:
@@ -139,21 +200,41 @@ class LemonSliceTunnel:
                 await self._websocket.close()
             self._websocket = None
 
-    async def _send(self, message: dict) -> None:
+    async def _send(self, message: dict, *, report: bool = True) -> bool:
         websocket = self._websocket
         if websocket is None:
             logger.debug("Dropping %s: tunnel is closed", message.get("command"))
-            return
+            return False
         try:
             async with self._send_lock:
                 await websocket.send(json.dumps(message))
-            await self._on_message("out", _display_message(message))
         except Exception:
             logger.warning(
                 "Failed to send %s to the LemonSlice tunnel",
                 message.get("command"),
                 exc_info=True,
             )
+            return False
+        if report:
+            self._report_audio()
+            self._on_message("out", message)
+        return True
+
+    def _report_audio(self) -> None:
+        if not self._unreported_frames:
+            return
+        self._on_message(
+            "out",
+            {
+                "command": "audio",
+                "frames": self._unreported_frames,
+                "duration_ms": round(self._unreported_ms),
+                "sampleRate": self._unreported_rate,
+                "encoding": "PCM16",
+            },
+        )
+        self._unreported_frames = 0
+        self._unreported_ms = 0.0
 
     async def _receive_loop(self) -> None:
         websocket = self._websocket
@@ -170,7 +251,7 @@ class LemonSliceTunnel:
                     logger.warning("Ignoring non-JSON tunnel message")
                     continue
                 if isinstance(event, dict):
-                    await self._on_message("in", event)
+                    self._on_message("in", event)
                     await self._on_event(event)
         except asyncio.CancelledError:
             raise
@@ -186,11 +267,4 @@ class LemonSliceTunnel:
             await websocket.close()
         with contextlib.suppress(Exception):
             await self._on_closed(reason)
-
-
-def _display_message(message: dict) -> dict:
-    if message.get("command") != "audio":
-        return message
-    audio = message.get("audio", "")
-    return {**message, "audio": f"<{len(audio)} base64 chars>"}
 

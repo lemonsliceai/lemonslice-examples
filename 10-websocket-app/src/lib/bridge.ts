@@ -45,6 +45,14 @@ export async function createSession(): Promise<SessionInfo> {
   return (await response.json()) as SessionInfo;
 }
 
+/** Terminates a session whose bridge socket never connected. */
+export function releaseSession(bridgeId: string): void {
+  void fetch(`/api/session/${encodeURIComponent(bridgeId)}`, {
+    method: "DELETE",
+    keepalive: true,
+  }).catch(() => {});
+}
+
 async function readError(response: Response): Promise<string> {
   try {
     const body = await response.json();

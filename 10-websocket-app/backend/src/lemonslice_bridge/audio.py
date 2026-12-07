@@ -82,37 +82,52 @@ def pcm16_to_mulaw(payload: bytes) -> bytes:
     return bytes(encoded)
 
 
-def resample_pcm16(payload: bytes, from_rate: int, to_rate: int) -> bytes:
-    """Linear-interpolation resampler for mono PCM16.
+class PCM16Resampler:
+    """Streaming linear-interpolation resampler for mono PCM16.
 
-    Good enough for speech at the chunk sizes moved here, and it avoids pulling
-    a native DSP dependency into the bridge.
+    Carries the last sample and the fractional read position across chunks, so
+    a stream split into arbitrary chunks resamples without clicks at the seams.
+    No anti-aliasing filter: fine for speech, and it keeps a native DSP
+    dependency out of the bridge.
     """
-    if from_rate <= 0 or to_rate <= 0:
-        raise ValueError("Sample rates must be positive")
-    if from_rate == to_rate or not payload:
-        return payload
 
-    source = _samples_from_pcm16(payload)
-    source_len = len(source)
-    if source_len == 0:
-        return b""
-    if source_len == 1:
-        return payload
+    def __init__(self, from_rate: int, to_rate: int) -> None:
+        if from_rate <= 0 or to_rate <= 0:
+            raise ValueError("Sample rates must be positive")
+        self.from_rate = from_rate
+        self.to_rate = to_rate
+        self._step = from_rate / to_rate
+        self.reset()
 
-    target_len = max(1, round(source_len * to_rate / from_rate))
-    step = (source_len - 1) / max(1, target_len - 1) if target_len > 1 else 0.0
-    resampled = array.array("h", bytes(2 * target_len))
-    for index in range(target_len):
-        position = index * step
-        left = int(position)
-        right = min(left + 1, source_len - 1)
-        fraction = position - left
-        value = source[left] + (source[right] - source[left]) * fraction
-        resampled[index] = _clamp_pcm16(int(round(value)))
+    def reset(self) -> None:
+        self._previous: int | None = None
+        self._position = 0.0
 
-    _ensure_little_endian(resampled)
-    return resampled.tobytes()
+    def process(self, payload: bytes) -> bytes:
+        if self.from_rate == self.to_rate or not payload:
+            return payload
+
+        samples = _samples_from_pcm16(payload)
+        if len(samples) == 0:
+            return b""
+        # Index 0 is the previous chunk's last sample, so interpolation spans the seam.
+        source = samples if self._previous is None else array.array("h", [self._previous]) + samples
+        last = len(source) - 1
+
+        resampled = array.array("h")
+        position = self._position
+        while position <= last:
+            left = int(position)
+            right = min(left + 1, last)
+            value = source[left] + (source[right] - source[left]) * (position - left)
+            resampled.append(_clamp_pcm16(round(value)))
+            position += self._step
+
+        self._previous = source[last]
+        self._position = position - last
+
+        _ensure_little_endian(resampled)
+        return resampled.tobytes()
 
 
 def pcm16_duration_ms(payload: bytes, sample_rate: int) -> float:
@@ -121,13 +136,15 @@ def pcm16_duration_ms(payload: bytes, sample_rate: int) -> float:
     return (len(payload) / 2) / sample_rate * 1000.0
 
 
-def to_bridge_pcm16(payload: bytes, source_format: AudioFormat, target_rate: int) -> bytes:
+def to_bridge_pcm16(payload: bytes, source_format: AudioFormat, resampler: PCM16Resampler) -> bytes:
     pcm = mulaw_to_pcm16(payload) if source_format.is_mulaw else payload
-    return resample_pcm16(pcm, source_format.sample_rate, target_rate)
+    return resampler.process(pcm)
 
 
-def from_bridge_pcm16(payload: bytes, source_rate: int, target_format: AudioFormat) -> bytes:
-    pcm = resample_pcm16(payload, source_rate, target_format.sample_rate)
+def from_bridge_pcm16(
+    payload: bytes, target_format: AudioFormat, resampler: PCM16Resampler
+) -> bytes:
+    pcm = resampler.process(payload)
     return pcm16_to_mulaw(pcm) if target_format.is_mulaw else pcm
 
 

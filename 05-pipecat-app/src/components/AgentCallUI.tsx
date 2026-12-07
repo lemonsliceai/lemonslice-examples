@@ -10,21 +10,60 @@ import {
   useParticipantIds,
   useVideoTrack,
 } from "@daily-co/daily-react";
+import type {
+  DailyEventObjectAppMessage,
+  DailyEventObjectFatalError,
+  DailyEventObjectParticipantLeft,
+} from "@daily-co/daily-js";
 import { useAvatarReady } from "@lemonsliceai/avatar/react";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AgentVideoView } from "@/components/agent-call/AgentVideoView";
 import { CallControlsBar } from "@/components/agent-call/CallControlsBar";
 import { PreJoinPreview } from "@/components/agent-call/PreJoinPreview";
+import { RingingControls } from "@/components/agent-call/RingingControls";
 
 const WIDGET_ASPECT_RATIO = 2 / 3;
 const DEFAULT_PLACEHOLDER_VIDEO = "/welcome.mp4";
+// Backstop in case the avatar never shows up and no error event tells us why.
+const RINGING_TIMEOUT_MS = 60_000;
 
 type DailyParticipant = {
   local?: boolean;
   user_name?: string;
   participantType?: string;
 };
+
+type AvatarAppMessage = {
+  type?: string;
+  fatal?: boolean;
+  error?: string;
+  text?: string;
+  message?: string;
+};
+
+type StartSessionResponse = {
+  session_id?: string;
+  room_url?: string;
+  token?: string;
+  detail?: string;
+  error?: string;
+};
+
+// user_name is set to "LemonSlice" by the Pipecat LemonSliceTransportClient
+function isAvatarParticipant(p: DailyParticipant) {
+  return !p.local && p.user_name?.trim().toLowerCase() === "lemonslice";
+}
+
+function deleteSession(sessionId: string, keepalive = false) {
+  return fetch("/api/session", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+    keepalive,
+  }).catch(() => {
+    // Backend might already be gone; the session also ends when we leave the room.
+  });
+}
 
 export interface AgentCallUIProps {
   customActiveWidth?: number;
@@ -40,8 +79,9 @@ function AgentCallUIInner({
   className,
 }: AgentCallUIProps) {
   const callObject = useDaily();
+  const [callActive, setCallActive] = useState(false);
   const [sessionState, setSessionState] = useState<{ roomUrl: string; token: string } | null>(null);
-  const [isConnecting, setIsConnecting] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [micEnabled, setMicEnabled] = useState(false);
   const [micPending, setMicPending] = useState(false);
   const [isBotReady, setIsBotReady] = useState(false);
@@ -49,6 +89,10 @@ function AgentCallUIInner({
   const [toastMessage, setToastMessage] = useState("");
   const [toastVisible, setToastVisible] = useState(false);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const callActiveRef = useRef(false);
+  const sessionIdRef = useRef<string | null>(null);
+  // Bumped whenever a call starts or ends, so an in-flight start can tell it was cancelled.
+  const callGenerationRef = useRef(0);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const [activeSize, setActiveSize] = useState({
     width: customActiveWidth ?? 320,
@@ -76,25 +120,34 @@ function AgentCallUIInner({
     [clearToastTimeout],
   );
 
-  const stopSession = useCallback(async () => {
-    if (callObject) {
-      try {
-        await callObject.leave();
-      } catch {
-        // Ignore leave failures during teardown.
+  const endCall = useCallback(
+    async (nextNotice: string | null = null) => {
+      if (!callActiveRef.current) return;
+      callActiveRef.current = false;
+      callGenerationRef.current += 1;
+      const sessionId = sessionIdRef.current;
+      sessionIdRef.current = null;
+
+      clearToastTimeout();
+      setToastVisible(false);
+      setToastMessage("");
+      setIsBotReady(false);
+      setMicEnabled(false);
+      setSessionState(null);
+      setCallActive(false);
+      setNotice(nextNotice);
+
+      if (callObject) {
+        try {
+          await callObject.leave();
+        } catch {
+          // Ignore leave failures during teardown.
+        }
       }
-    }
-    clearToastTimeout();
-    setToastVisible(false);
-    setToastMessage("");
-    setIsBotReady(false);
-    setSessionState(null);
-    try {
-      await fetch("/api/session", { method: "DELETE" });
-    } catch {
-      // Backend might already be gone; safe to ignore.
-    }
-  }, [callObject, clearToastTimeout]);
+      if (sessionId) await deleteSession(sessionId);
+    },
+    [callObject, clearToastTimeout],
+  );
 
   useEffect(() => {
     if (customActiveWidth !== undefined && customActiveHeight !== undefined) return;
@@ -113,22 +166,33 @@ function AgentCallUIInner({
     return () => window.removeEventListener("resize", calc);
   }, [customActiveWidth, customActiveHeight]);
 
+  const callObjectRef = useRef(callObject);
+  useEffect(() => {
+    callObjectRef.current = callObject;
+  }, [callObject]);
+
+  // Unmount only (refs, no deps), so StrictMode remounts don't end a call that doesn't exist.
   useEffect(() => {
     return () => {
-      void stopSession();
+      if (callActiveRef.current) {
+        callActiveRef.current = false;
+        // A start still waiting on /api/session then deletes its session instead of joining.
+        callGenerationRef.current += 1;
+        void callObjectRef.current?.leave().catch(() => {});
+        const sessionId = sessionIdRef.current;
+        sessionIdRef.current = null;
+        if (sessionId) void deleteSession(sessionId, true);
+      }
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
     };
-  }, [stopSession]);
+  }, []);
 
-  const avatarParticipantIds = useParticipantIds({
-    filter: (p: DailyParticipant) =>
-      // user_name set to "LemonSlice" by the Pipecat LemonSliceTransportClient
-      !p.local && (p.user_name?.trim().toLowerCase() === "lemonslice"),
-  });
+  const avatarParticipantIds = useParticipantIds({ filter: isAvatarParticipant });
   const selectedRemoteParticipantId = avatarParticipantIds[0] ?? null;
   const audioTrackState = useAudioTrack(selectedRemoteParticipantId ?? "local");
   const videoTrackState = useVideoTrack(selectedRemoteParticipantId ?? "local");
-  const audioTrack = selectedRemoteParticipantId ? (audioTrackState.track ?? null) : null;
-  const videoTrack = selectedRemoteParticipantId ? (videoTrackState.track ?? null) : null;
+  const audioTrack = selectedRemoteParticipantId ? (audioTrackState.persistentTrack ?? null) : null;
+  const videoTrack = selectedRemoteParticipantId ? (videoTrackState.persistentTrack ?? null) : null;
 
   useAvatarReady(videoTrack, {
     enabled: Boolean(selectedRemoteParticipantId),
@@ -138,8 +202,12 @@ function AgentCallUIInner({
   useEffect(() => {
     if (!callObject || !sessionState?.roomUrl) return;
     void (async () => {
-      await callObject.setLocalAudio(isBotReady);
-      setMicEnabled(isBotReady && Boolean(callObject.localAudio()));
+      try {
+        await callObject.setLocalAudio(isBotReady);
+        setMicEnabled(isBotReady && Boolean(callObject.localAudio()));
+      } catch (error) {
+        console.error("Failed to set mic state", error);
+      }
     })();
   }, [callObject, isBotReady, sessionState?.roomUrl]);
 
@@ -155,35 +223,67 @@ function AgentCallUIInner({
   }, [audioTrack]);
 
   const handleStartCall = useCallback(async () => {
-    if (isConnecting || !callObject) return;
-    setIsConnecting(true);
+    if (callActiveRef.current || !callObject) return;
+    callActiveRef.current = true;
+    const generation = ++callGenerationRef.current;
+    // Show the ringing view right away: the session endpoint waits until the
+    // avatar session exists, which takes a few seconds.
+    setCallActive(true);
+    setNotice(null);
     setIsBotReady(false);
+
+    let ok = false;
+    let data: StartSessionResponse = {};
     try {
       const res = await fetch("/api/session", { method: "POST" });
-      if (!res.ok) throw new Error("Failed to start Pipecat session");
-      const data = (await res.json()) as { room_url: string; token: string };
-      const roomUrl = data.room_url;
-      const token = data.token;
+      ok = res.ok;
+      data = await res.json().catch(() => ({}));
+    } catch (error) {
+      data = { detail: error instanceof Error ? error.message : String(error) };
+    }
 
-      // Mount call UI immediately so participant/audio events are reflected without waiting
-      // for the full Daily join lifecycle to settle.
-      setSessionState({ roomUrl, token });
+    if (generation !== callGenerationRef.current) {
+      // Cancelled while the session was being created.
+      if (data.session_id) void deleteSession(data.session_id);
+      return;
+    }
+    if (!ok || !data.session_id || !data.room_url || !data.token) {
+      const detail = data.detail ?? data.error ?? "Unknown error";
+      console.error("Failed to start session:", detail);
+      await endCall(`Couldn't start the call: ${detail}`);
+      return;
+    }
 
+    sessionIdRef.current = data.session_id;
+    // Mount call UI immediately so participant/audio events are reflected without waiting
+    // for the full Daily join lifecycle to settle.
+    setSessionState({ roomUrl: data.room_url, token: data.token });
+
+    try {
       await callObject.join({
-        url: roomUrl,
-        token,
+        url: data.room_url,
+        token: data.token,
         audioSource: false,
         videoSource: false,
       });
-
       setMicEnabled(false);
     } catch (error) {
-      console.error(error);
-      await stopSession();
-    } finally {
-      setIsConnecting(false);
+      console.error("Failed to join Daily room", error);
+      if (generation === callGenerationRef.current) {
+        await endCall("Couldn't join the call. Please try again.");
+      }
+      return;
     }
-  }, [callObject, isConnecting, stopSession]);
+
+    if (generation !== callGenerationRef.current) {
+      // Ended while joining; the leave() in endCall may have run before the join finished.
+      try {
+        await callObject.leave();
+      } catch {
+        // Ignore leave failures during teardown.
+      }
+    }
+  }, [callObject, endCall]);
 
   const handleToggleMic = useCallback(async () => {
     if (!callObject) return;
@@ -205,10 +305,12 @@ function AgentCallUIInner({
     setMessage("");
     showToast(text);
     try {
+      const sessionId = sessionIdRef.current;
+      if (!sessionId) throw new Error("No active call");
       const response = await fetch("/api/message", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ session_id: sessionId, message: text }),
       });
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
@@ -225,7 +327,7 @@ function AgentCallUIInner({
   const avatarJoined = avatarParticipantIds.length > 0;
   const compactLayout = !(avatarJoined && isBotReady);
   const displayVideoTrack = compactLayout ? null : videoTrack;
-  const isRinging = Boolean(sessionState?.roomUrl) && compactLayout;
+  const isRinging = callActive && compactLayout;
 
   useEffect(() => {
     if (!isRinging) return;
@@ -243,21 +345,58 @@ function AgentCallUIInner({
     };
   }, [isRinging]);
 
-  const onAppMessage = useCallback(
-    (event: { data?: { type?: string; text?: string; message?: string } }) => {
-      const text = event?.data?.text ?? event?.data?.message;
-      if (text) showToast(text);
+  useEffect(() => {
+    if (!isRinging) return;
+    const id = setTimeout(() => {
+      void endCall("The avatar didn't join in time. Please try again.");
+    }, RINGING_TIMEOUT_MS);
+    return () => clearTimeout(id);
+  }, [isRinging, endCall]);
+
+  const onParticipantLeft = useCallback(
+    (event: DailyEventObjectParticipantLeft) => {
+      // Also how a call ends after the avatar's idle timeout, so this isn't an error.
+      if (isAvatarParticipant(event.participant)) void endCall("The call ended.");
     },
-    [showToast],
+    [endCall],
   );
 
+  const onDailyError = useCallback(
+    (event: DailyEventObjectFatalError) => {
+      console.error("Daily error", event.errorMsg);
+      void endCall("The call ended because of a connection error.");
+    },
+    [endCall],
+  );
+
+  const onAppMessage = useCallback(
+    (event: DailyEventObjectAppMessage<AvatarAppMessage>) => {
+      const data = event?.data ?? {};
+      if (data.type === "daily_error") {
+        if (data.fatal) void endCall("The avatar hit an error, so the call ended.");
+        else console.warn("LemonSlice non-fatal error:", data.error);
+        return;
+      }
+      if (data.type === "video_generation_error") {
+        void endCall("The avatar's video stopped, so the call ended. Please try again.");
+        return;
+      }
+      const text = data.text ?? data.message;
+      if (text) showToast(text);
+    },
+    [endCall, showToast],
+  );
+
+  useDailyEvent("participant-left", onParticipantLeft);
+  useDailyEvent("error", onDailyError);
   useDailyEvent("app-message", onAppMessage);
 
-  if (!sessionState?.roomUrl) {
+  if (!callActive) {
     return (
       <PreJoinPreview
         placeholderVideo={placeholderVideo}
         onStartCall={handleStartCall}
+        notice={notice}
         className={className}
       />
     );
@@ -293,15 +432,17 @@ function AgentCallUIInner({
             micPending={micPending}
             onToggleMic={handleToggleMic}
             onHangUp={() => {
-              void stopSession();
+              void endCall();
             }}
           />
         )}
 
         {compactLayout && (
-          <Button size="default" disabled variant="secondary">
-            Calling…
-          </Button>
+          <RingingControls
+            onCancel={() => {
+              void endCall();
+            }}
+          />
         )}
       </div>
     </div>

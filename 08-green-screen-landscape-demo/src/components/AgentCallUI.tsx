@@ -3,10 +3,11 @@
 /**
  * LiveKit voice-agent UI with client-side chroma key compositing.
  *
- * 1. **Pre-join** — No token yet; “Start call” fetches `/api/token`.
- * 2. **Calling** — In room, waiting for avatar readiness via `@lemonsliceai/avatar` `LiveKitAvatarReadyWatcher`.
- * 3. **Active** — Avatar is ready; chroma-keyed 2:3 portrait video over a 16:9 background.
- *    When the LemonSlice avatar leaves, disconnect and return to pre-join.
+ * 1. **Pre-join** — "Start call" asks `/api/token` for a token. The token dispatches the agent to a new room.
+ * 2. **Calling** — In the room, ringing until `LiveKitAvatarReadyWatcher` reports the avatar's first video frame.
+ *    The user can cancel. If nothing arrives within RINGING_TIMEOUT_MS, we give up.
+ * 3. **Active** — The chroma-keyed 2:3 avatar over a 16:9 background, with full controls. The call ends when the user hangs up, the avatar or agent leaves,
+ *    the agent reports a failure on `lemonslice/message`, or the connection drops.
  */
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
@@ -19,7 +20,17 @@ import {
   useTracks,
 } from "@livekit/components-react";
 import { LiveKitAvatarReadyWatcher } from "@lemonsliceai/avatar/livekit-react";
-import { Track, RoomEvent, isVideoTrack, ParticipantKind, type Participant } from "livekit-client";
+import {
+  DisconnectReason,
+  RoomEvent,
+  Track,
+  isVideoTrack,
+  supportsVP9,
+  type Participant,
+  type RemoteParticipant,
+  type TranscriptionSegment,
+} from "livekit-client";
+import { XMarkIcon } from "@heroicons/react/16/solid";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { AgentVideoView } from "@/components/agent-call/AgentVideoView";
@@ -31,10 +42,8 @@ const LANDSCAPE_ASPECT_RATIO = 16 / 9;
 function calcActiveFrameSize() {
   if (typeof window === "undefined") return { width: 640, height: 360 };
   const headerHeight = 24;
-  const isMobile = window.innerWidth < 640;
-  const bottomPadding = isMobile ? 140 : 72;
-  const horizontalPadding = 32;
-  const maxWidth = window.innerWidth - horizontalPadding;
+  const bottomPadding = window.innerWidth < 640 ? 140 : 72;
+  const maxWidth = window.innerWidth - 32;
   const maxHeight = Math.floor((window.innerHeight - headerHeight - bottomPadding) * 0.96);
 
   let height = maxHeight;
@@ -46,46 +55,29 @@ function calcActiveFrameSize() {
   return { width, height };
 }
 
+/** Identity the LemonSlice avatar joins with (the plugin's default). */
+const AVATAR_IDENTITY = "lemonslice-avatar-agent";
+/** Text stream topic the agent reads typed messages from. */
 const TOPIC_CHAT = "lk.chat";
-/** LiveKit identity used by the LemonSlice avatar participant. */
-const LEMONSLICE_AVATAR_IDENTITY = "lemonslice-avatar-agent";
+/** Data topic the agent uses to report failures (see agent/src/agent.py). */
+const TOPIC_LEMONSLICE_MESSAGE = "lemonslice/message";
+/** Give up ringing after this long. The agent reports its own startup failures sooner. */
+const RINGING_TIMEOUT_MS = 60_000;
 
-function useRemoteAgentVideo() {
-  const room = useRoomContext();
-  const tracks = useTracks([Track.Source.Camera]);
-  const remoteVideo = tracks.find(
-    (t) =>
-      t.publication.source === Track.Source.Camera &&
-      t.participant?.identity !== room?.localParticipant?.identity,
-  );
-  const raw = remoteVideo?.publication?.track;
-  const videoTrack = raw && isVideoTrack(raw) ? raw : null;
-  return { videoTrack };
+/** The agent worker: an agent participant that isn't the avatar. */
+function isAgentWorker(p: Participant) {
+  return p.isAgent && p.identity !== AVATAR_IDENTITY;
 }
 
-/**
- * In-room UI: calling (compact) until `LiveKitAvatarReadyWatcher` reports the avatar is ready.
- */
-function ActiveCallPanel({
-  activeWidth,
-  activeHeight,
-  onAvatarDisconnected,
-  onHangUp,
-}: {
-  activeWidth: number;
-  activeHeight: number;
-  onAvatarDisconnected: () => void;
-  onHangUp: () => void;
-}) {
-  const room = useRoomContext();
-  const remoteParticipants = useRemoteParticipants();
-  const { videoTrack } = useRemoteAgentVideo();
+function useAvatarVideo() {
+  const tracks = useTracks([Track.Source.Camera]);
+  const raw = tracks.find((t) => t.participant.identity === AVATAR_IDENTITY)?.publication?.track;
+  return raw && isVideoTrack(raw) ? raw : null;
+}
 
-  const [avatarJoined, setAvatarJoined] = useState(false);
-  const compactLayout = !avatarJoined;
-
+function useRingtone(ringing: boolean) {
   useEffect(() => {
-    if (!compactLayout) return;
+    if (!ringing) return;
     const audio = new Audio("/sounds/ring.m4a");
     audio.volume = 0.5;
     const play = () => {
@@ -98,36 +90,93 @@ function ActiveCallPanel({
       clearInterval(id);
       audio.pause();
     };
-  }, [compactLayout]);
+  }, [ringing]);
+}
 
-  const [message, setMessage] = useState("");
-  const [toastMessage, setToastMessage] = useState("");
-  const [toastVisible, setToastVisible] = useState(false);
-  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+/**
+ * In-room UI. `onEnd(notice?)` leaves the room and shows `notice` on the pre-join screen.
+ */
+function ActiveCallPanel({
+  activeWidth,
+  activeHeight,
+  onEnd,
+}: {
+  activeWidth: number;
+  activeHeight: number;
+  onEnd: (notice?: string) => void;
+}) {
+  const room = useRoomContext();
+  const remoteParticipants = useRemoteParticipants();
+  const avatarVideo = useAvatarVideo();
+  const [avatarReady, setAvatarReady] = useState(false);
 
-  // LIVEKIT_AGENT_NAME is the dispatch name, not the room identity (that's auto-assigned).
-  // The worker joins as ParticipantKind.AGENT; the avatar is a separate standard participant.
-  const agentIdentity =
-    remoteParticipants.find((p) => p.kind === ParticipantKind.AGENT)?.identity ?? null;
+  // Keep the mic off while ringing, so nothing is said to an empty room.
+  useEffect(() => {
+    room.localParticipant.setMicrophoneEnabled(avatarReady)
+      .catch((e) => console.warn("Microphone unavailable; typed messages still work.", e));
+  }, [room, avatarReady]);
 
-  const showToast = useCallback((text: string, duration = 3000) => {
-    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
-    setToastMessage(text);
-    setToastVisible(true);
-    toastTimeoutRef.current = setTimeout(() => {
-      setToastVisible(false);
-      setToastMessage("");
-      toastTimeoutRef.current = null;
-    }, duration);
-  }, []);
+  useRingtone(!avatarReady);
 
   useEffect(() => {
-    const handler = (
-      segments: { text: string; final?: boolean }[],
-      participant: { identity: string } | undefined,
+    if (avatarReady) return;
+    const id = setTimeout(() => {
+      const agentJoined = [...room.remoteParticipants.values()].some(isAgentWorker);
+      onEnd(
+        agentJoined
+          ? "The avatar didn't start in time. Please try again."
+          : "No agent joined the room. Is the agent running (npm run dev:agent)?",
+      );
+    }, RINGING_TIMEOUT_MS);
+    return () => clearTimeout(id);
+  }, [room, avatarReady, onEnd]);
+
+  useEffect(() => {
+    const onParticipantDisconnected = (p: RemoteParticipant) => {
+      if (p.identity === AVATAR_IDENTITY) onEnd("The avatar left the call.");
+      else if (isAgentWorker(p)) onEnd("The agent left the call.");
+    };
+    const onData = (
+      payload: Uint8Array,
+      _p?: RemoteParticipant,
+      _kind?: unknown,
+      topic?: string,
     ) => {
-      if (!participant || participant.identity !== room.localParticipant.identity) return;
-      const text = segments.map((s) => s.text).join(" ").trim();
+      if (topic !== TOPIC_LEMONSLICE_MESSAGE) return;
+      try {
+        const msg = JSON.parse(new TextDecoder().decode(payload)) as { type?: string; message?: string };
+        if (msg.type === "startup_failure" || msg.type === "pipeline_error") {
+          onEnd(msg.message ?? "The agent hit an error. Please try again.");
+        }
+      } catch (e) {
+        console.error("Bad message on", TOPIC_LEMONSLICE_MESSAGE, e);
+      }
+    };
+    room.on(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
+    room.on(RoomEvent.DataReceived, onData);
+    return () => {
+      room.off(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
+      room.off(RoomEvent.DataReceived, onData);
+    };
+  }, [room, onEnd]);
+
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showToast = useCallback((text: string) => {
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    setToastMessage(text);
+    toastTimeoutRef.current = setTimeout(() => setToastMessage(null), 3000);
+  }, []);
+
+  // Caption what the user said, from final transcripts only.
+  useEffect(() => {
+    const handler = (segments: TranscriptionSegment[], participant?: Participant) => {
+      if (participant?.identity !== room.localParticipant.identity) return;
+      const text = segments
+        .filter((s) => s.final)
+        .map((s) => s.text)
+        .join(" ")
+        .trim();
       if (text) showToast(text);
     };
     room.on(RoomEvent.TranscriptionReceived, handler);
@@ -137,42 +186,20 @@ function ActiveCallPanel({
     };
   }, [room, showToast]);
 
-  useEffect(() => {
-    const onParticipantDisconnected = (p: Participant) => {
-      // Agent worker and avatar are separate remotes — avatar leave must end the call
-      // even if the agent is still in the room.
-      if (p.identity !== LEMONSLICE_AVATAR_IDENTITY && room.remoteParticipants.size > 0) {
-        return;
-      }
-      setAvatarJoined(false);
-      room.disconnect().catch(() => {});
-      onAvatarDisconnected();
-    };
-
-    room.on(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
-    return () => {
-      room.off(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
-    };
-  }, [room, onAvatarDisconnected]);
-
   const { toggle: toggleMic, enabled: micEnabled, pending: micPending } = useTrackToggle({
     source: Track.Source.Microphone,
   });
 
+  const [message, setMessage] = useState("");
+  const agentIdentity = remoteParticipants.find(isAgentWorker)?.identity;
+
   const handleSendMessage = useCallback(() => {
     const text = message.trim();
-    if (!text) return;
-    if (!agentIdentity) {
-      console.warn("No agent in room, cannot send message");
-      return;
-    }
+    if (!text || !agentIdentity) return;
     setMessage("");
     showToast(text);
     room.localParticipant
-      .sendText(text, {
-        topic: TOPIC_CHAT,
-        destinationIdentities: [agentIdentity],
-      })
+      .sendText(text, { topic: TOPIC_CHAT, destinationIdentities: [agentIdentity] })
       .catch((e) => console.error("Send message failed:", e));
   }, [message, room, agentIdentity, showToast]);
 
@@ -180,12 +207,12 @@ function ActiveCallPanel({
     <div className="w-full flex flex-col items-center gap-4">
       <div className="relative flex flex-col items-center">
         <AgentVideoView
-          compact={compactLayout}
+          compact={!avatarReady}
           width={activeWidth}
           height={activeHeight}
-          agentVideoTrack={videoTrack}
+          agentVideoTrack={avatarReady ? avatarVideo : null}
         />
-        {toastVisible && toastMessage ? (
+        {toastMessage ? (
           <div className="absolute left-2 right-2 flex justify-center z-10" style={{ bottom: 16 }}>
             <div className="mx-auto bg-black/20 backdrop-blur-xl text-white rounded-2xl px-3 py-2 text-sm text-center max-w-[90%] overflow-hidden">
               <div className="line-clamp-4">{toastMessage}</div>
@@ -194,7 +221,7 @@ function ActiveCallPanel({
         ) : null}
       </div>
 
-      {!compactLayout && (
+      {avatarReady ? (
         <CallControlsBar
           message={message}
           onMessageChange={setMessage}
@@ -202,47 +229,52 @@ function ActiveCallPanel({
           micEnabled={micEnabled}
           micPending={micPending}
           onToggleMic={() => toggleMic()}
-          onHangUp={onHangUp}
+          onHangUp={() => onEnd()}
         />
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button disabled variant="secondary" className="rounded-full px-5">
+            Calling…
+          </Button>
+          <Button
+            variant="outline"
+            size="icon"
+            className="h-9 w-9 rounded-full"
+            onClick={() => onEnd()}
+            title="Cancel call"
+            aria-label="Cancel call"
+          >
+            <XMarkIcon className="w-5 h-5" />
+          </Button>
+        </div>
       )}
 
-      {compactLayout && (
-        <Button size="default" disabled variant="secondary">
-          Calling…
-        </Button>
-      )}
-
-      <LiveKitAvatarReadyWatcher onReady={() => setAvatarJoined(true)} />
+      <LiveKitAvatarReadyWatcher onReady={() => setAvatarReady(true)} />
       <RoomAudioRenderer />
     </div>
   );
 }
 
 export interface AgentCallUIProps {
-  token?: string | null;
-  serverUrl?: string | null;
   customActiveWidth?: number;
   customActiveHeight?: number;
   className?: string;
 }
 
 export default function AgentCallUI({
-  token: tokenProp,
-  serverUrl: serverUrlProp,
   customActiveWidth,
   customActiveHeight,
   className,
 }: AgentCallUIProps) {
-  const [tokenState, setTokenState] = useState<{ token: string; serverUrl: string } | null>(null);
-  const [activeSize, setActiveSize] = useState(() => {
-    if (customActiveWidth !== undefined && customActiveHeight !== undefined) {
-      return { width: customActiveWidth, height: customActiveHeight };
-    }
-    return calcActiveFrameSize();
-  });
-
-  const token = tokenProp ?? tokenState?.token ?? null;
-  const serverUrl = serverUrlProp ?? tokenState?.serverUrl ?? null;
+  const [connection, setConnection] = useState<{ token: string; serverUrl: string } | null>(null);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [activeSize, setActiveSize] = useState(() =>
+    customActiveWidth !== undefined && customActiveHeight !== undefined
+      ? { width: customActiveWidth, height: customActiveHeight }
+      : calcActiveFrameSize(),
+  );
 
   const activeWidth = customActiveWidth ?? activeSize.width;
   const activeHeight = customActiveHeight ?? activeSize.height;
@@ -256,50 +288,84 @@ export default function AgentCallUI({
   }, [customActiveWidth, customActiveHeight]);
 
   const handleStartCall = useCallback(async () => {
+    // One call at a time: a second click would dispatch a second agent and avatar.
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    setNotice(null);
     try {
-      const res = await fetch("/api/token");
-      if (!res.ok) throw new Error("Token failed");
-      const data = (await res.json()) as { token: string; serverUrl: string };
-      setTokenState({ token: data.token, serverUrl: data.serverUrl });
+      const res = await fetch("/api/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        // The agent picks the avatar's video codec from this (see agent/src/agent.py).
+        body: JSON.stringify({ supports_vp9: supportsVP9() }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        token?: string;
+        serverUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.token || !data.serverUrl) {
+        throw new Error(data.error ?? `Token request failed (${res.status})`);
+      }
+      setConnection({ token: data.token, serverUrl: data.serverUrl });
     } catch (e) {
       console.error(e);
+      setNotice(e instanceof Error ? e.message : "Could not start the call.");
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
     }
   }, []);
 
-  const handleDisconnected = useCallback(() => {
-    setTokenState(null);
+  // Several things can end a call at once (e.g. a failure message, then the agent leaving).
+  // Keep the first reason.
+  const endCall = useCallback((reason?: string) => {
+    setConnection(null);
+    if (reason) setNotice((prev) => prev ?? reason);
   }, []);
 
-  const handleHangUp = useCallback(() => {
-    setTokenState(null);
-  }, []);
+  const handleDisconnected = useCallback(
+    (reason?: DisconnectReason) => {
+      // We disconnect ourselves when a call ends; anything else is unexpected.
+      if (reason === DisconnectReason.CLIENT_INITIATED) return;
+      endCall(`Disconnected from the room (${reason != null ? DisconnectReason[reason] : "unknown reason"}).`);
+    },
+    [endCall],
+  );
 
-  const handleAvatarDisconnected = useCallback(() => {
-    setTokenState(null);
-  }, []);
+  const handleError = useCallback(
+    (e: Error) => endCall(`Connection error: ${e.message}`),
+    [endCall],
+  );
 
-  if (!token || !serverUrl) {
+  if (!connection) {
     return (
-      <PreJoinPreview onStartCall={handleStartCall} className={className} />
+      <PreJoinPreview
+        onStartCall={handleStartCall}
+        starting={starting}
+        notice={notice}
+        className={className}
+      />
     );
   }
 
   return (
     <div className={cn("flex flex-col items-stretch w-full", className)}>
       <LiveKitRoom
-        token={token}
-        serverUrl={serverUrl}
+        token={connection.token}
+        serverUrl={connection.serverUrl}
         connect
-        audio
+        audio={false}
         video={false}
         onDisconnected={handleDisconnected}
+        onError={handleError}
         style={{ height: "100%" }}
       >
         <ActiveCallPanel
           activeWidth={activeWidth}
           activeHeight={activeHeight}
-          onAvatarDisconnected={handleAvatarDisconnected}
-          onHangUp={handleHangUp}
+          onEnd={endCall}
         />
       </LiveKitRoom>
     </div>

@@ -28,6 +28,8 @@ type CallViewProps = {
   onInterrupt: () => void;
   onAvatarReady: () => void;
   onHangUp: () => void;
+  onAvatarLeft: () => void;
+  onRoomDisconnected: () => void;
 };
 
 /** LemonSlice is the only publisher; the browser subscribes and never publishes. */
@@ -51,8 +53,9 @@ function CallInner({
   toast,
   onAvatarReady,
   onHangUp,
+  onAvatarLeft,
   ...controls
-}: CallViewProps) {
+}: Omit<CallViewProps, "onRoomDisconnected">) {
   const room = useRoomContext();
   const videoTrack = useAvatarVideoTrack();
   const [avatarReady, setAvatarReady] = useState(false);
@@ -63,13 +66,13 @@ function CallInner({
 
   useEffect(() => {
     const onParticipantDisconnected = () => {
-      if (room.remoteParticipants.size === 0) onHangUp();
+      if (room.remoteParticipants.size === 0) onAvatarLeft();
     };
     room.on(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
     return () => {
       room.off(RoomEvent.ParticipantDisconnected, onParticipantDisconnected);
     };
-  }, [room, onHangUp]);
+  }, [room, onAvatarLeft]);
 
   return (
     <div className="flex w-full flex-col items-center gap-4">
@@ -107,6 +110,7 @@ function CallInner({
 export function LiveKitCallView({
   serverUrl,
   token,
+  onRoomDisconnected,
   ...inner
 }: CallViewProps & { serverUrl: string; token: string }) {
   return (
@@ -116,7 +120,7 @@ export function LiveKitCallView({
       connect
       audio={false}
       video={false}
-      onDisconnected={inner.onHangUp}
+      onDisconnected={onRoomDisconnected}
       className="flex w-full flex-col items-center justify-center"
     >
       <CallInner {...inner} />

@@ -9,10 +9,14 @@ const PREVIEW_SIZE_PX = 250;
 export function PreJoinPreview({
   placeholderVideo,
   onStartCall,
+  disabled = false,
+  notice,
   className,
 }: {
   placeholderVideo: string | null;
   onStartCall: () => void;
+  disabled?: boolean;
+  notice?: string;
   className?: string;
 }) {
   return (
@@ -34,10 +38,13 @@ export function PreJoinPreview({
           <span className="text-sm text-muted-foreground">No call</span>
         )}
       </div>
-      <Button onClick={onStartCall} size="default" className="gap-2">
+      <Button onClick={onStartCall} disabled={disabled} size="default" className="gap-2">
         <VideoCameraIcon className="h-5 w-5" />
         Start call
       </Button>
+      {notice ? (
+        <p className="text-muted-foreground max-w-xs text-center text-sm">{notice}</p>
+      ) : null}
     </div>
   );
 }

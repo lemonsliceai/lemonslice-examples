@@ -16,8 +16,9 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from lemonslice_bridge.audio import (
-    AudioFormat,
     BRIDGE_SAMPLE_RATE,
+    AudioFormat,
+    PCM16Resampler,
     from_bridge_pcm16,
     parse_audio_format,
     to_bridge_pcm16,
@@ -43,7 +44,7 @@ class AgentAudioChunk:
 class ElevenLabsCallbacks:
     on_ready: Callable[[str], Awaitable[None]]
     on_audio: Callable[[AgentAudioChunk], Awaitable[None]]
-    on_interruption: Callable[[int], Awaitable[None]]
+    on_interruption: Callable[[int | None], Awaitable[None]]
     on_agent_response: Callable[[str], Awaitable[None]]
     on_user_transcript: Callable[[str], Awaitable[None]]
     on_closed: Callable[[str], Awaitable[None]]
@@ -63,6 +64,11 @@ class ElevenLabsAgent:
         self.conversation_id: str | None = None
         self.output_format = AudioFormat("pcm", BRIDGE_SAMPLE_RATE)
         self.input_format = AudioFormat("pcm", BRIDGE_SAMPLE_RATE)
+        self._output_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, BRIDGE_SAMPLE_RATE)
+        self._input_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, BRIDGE_SAMPLE_RATE)
+        # ElevenLabs can still deliver audio from a response after interrupting
+        # it; audio whose event_id is at or below this belongs to a cut-off response.
+        self._interrupted_event_id = -1
 
     async def connect(self) -> None:
         url = f"{ELEVENLABS_WEBSOCKET_URL}?agent_id={os.environ['ELEVENLABS_AGENT_ID']}"
@@ -84,7 +90,7 @@ class ElevenLabsAgent:
         )
 
     async def send_user_audio(self, pcm16: bytes) -> None:
-        payload = from_bridge_pcm16(pcm16, BRIDGE_SAMPLE_RATE, self.input_format)
+        payload = from_bridge_pcm16(pcm16, self.input_format, self._input_resampler)
         await self._send({"user_audio_chunk": base64.b64encode(payload).decode("ascii")})
 
     async def send_user_message(self, text: str) -> None:
@@ -154,7 +160,10 @@ class ElevenLabsAgent:
             await self._handle_audio(event.get("audio_event") or {})
 
         elif event_type == "interruption":
-            event_id = int((event.get("interruption_event") or {}).get("event_id", 0))
+            event_id = _event_id(event.get("interruption_event") or {})
+            if event_id is not None:
+                self._interrupted_event_id = max(self._interrupted_event_id, event_id)
+            self._output_resampler.reset()
             await self._callbacks.on_interruption(event_id)
 
         elif event_type == "agent_response":
@@ -182,6 +191,8 @@ class ElevenLabsAgent:
         self.conversation_id = metadata.get("conversation_id")
         self.output_format = parse_audio_format(metadata.get("agent_output_audio_format"))
         self.input_format = parse_audio_format(metadata.get("user_input_audio_format"))
+        self._output_resampler = PCM16Resampler(self.output_format.sample_rate, BRIDGE_SAMPLE_RATE)
+        self._input_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, self.input_format.sample_rate)
         logger.info(
             "ElevenLabs conversation %s ready (agent out=%s, user in=%s)",
             self.conversation_id,
@@ -194,18 +205,21 @@ class ElevenLabsAgent:
         encoded = audio_event.get("audio_base_64")
         if not encoded:
             return
+        event_id = _event_id(audio_event)
+        if event_id is not None and event_id <= self._interrupted_event_id:
+            return
         try:
             raw = base64.b64decode(encoded)
         except (ValueError, TypeError):
             logger.warning("Ignoring an undecodable ElevenLabs audio chunk")
             return
 
-        pcm16 = to_bridge_pcm16(raw, self.output_format, BRIDGE_SAMPLE_RATE)
+        pcm16 = to_bridge_pcm16(raw, self.output_format, self._output_resampler)
         await self._callbacks.on_audio(
             AgentAudioChunk(
                 pcm16=pcm16,
                 sample_rate=BRIDGE_SAMPLE_RATE,
-                event_id=int(audio_event.get("event_id", 0)),
+                event_id=event_id if event_id is not None else 0,
             )
         )
 
@@ -220,3 +234,10 @@ class ElevenLabsAgent:
                 await self.send_user_activity()
         except asyncio.CancelledError:
             raise
+
+
+def _event_id(payload: dict) -> int | None:
+    try:
+        return int(payload["event_id"])
+    except (KeyError, TypeError, ValueError):
+        return None

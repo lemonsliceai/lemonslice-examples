@@ -1,19 +1,18 @@
+import { randomUUID } from "node:crypto";
 import { AccessToken, RoomAgentDispatch, RoomConfiguration } from "livekit-server-sdk";
 import { type NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
-async function handleToken(request: NextRequest) {
-  const url = request.nextUrl;
-  const roomName = url.searchParams.get("room") ?? `room-${Date.now()}`;
+/**
+ * Mints a token for a new room and dispatches the agent to it.
+ *
+ * Every call gets a fresh room and identity, so the browser can't join someone else's call.
+ * Add your own auth here before deploying.
+ */
+export async function POST(request: NextRequest) {
+  const { LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET } = process.env;
   const agentName = (process.env.LIVEKIT_AGENT_NAME ?? "").trim();
-  const participantName =
-    url.searchParams.get("participant") ??
-    `user-${Math.random().toString(36).slice(2, 10)}`;
-
-  const LIVEKIT_URL = process.env.LIVEKIT_URL;
-  const LIVEKIT_API_KEY = process.env.LIVEKIT_API_KEY;
-  const LIVEKIT_API_SECRET = process.env.LIVEKIT_API_SECRET;
 
   if (!LIVEKIT_URL || !LIVEKIT_API_KEY || !LIVEKIT_API_SECRET) {
     return NextResponse.json(
@@ -22,45 +21,30 @@ async function handleToken(request: NextRequest) {
     );
   }
   if (!agentName) {
-    return NextResponse.json(
-      { error: "Missing LIVEKIT_AGENT_NAME. Set it in .env.local." },
-      { status: 500 },
-    );
+    return NextResponse.json({ error: "Missing LIVEKIT_AGENT_NAME. Set it in .env.local." }, { status: 500 });
   }
-  const roomMetadataJson = "{}";
+
+  const body = (await request.json().catch(() => ({}))) as { supports_vp9?: unknown };
+  const roomName = `room-${randomUUID()}`;
+  const identity = `user-${randomUUID().slice(0, 8)}`;
 
   const at = new AccessToken(LIVEKIT_API_KEY, LIVEKIT_API_SECRET, {
-    identity: participantName,
-    name: participantName,
+    identity,
+    name: identity,
     ttl: "1h",
   });
-  at.addGrant({
-    roomJoin: true,
-    room: roomName,
-    canPublish: true,
-    canSubscribe: true,
-  });
-
+  at.addGrant({ roomJoin: true, room: roomName, canPublish: true, canSubscribe: true });
   at.roomConfig = new RoomConfiguration({
-    metadata: roomMetadataJson,
-    // Deliver the avatar's audio and video as one stream so the browser keeps them lip-synced.
+    // Keeps the avatar's lips in sync with its voice on jittery networks.
     syncStreams: true,
     agents: [
       new RoomAgentDispatch({
         agentName,
-        metadata: roomMetadataJson,
+        // Read by the agent as job metadata.
+        metadata: JSON.stringify({ supports_vp9: body.supports_vp9 === true }),
       }),
     ],
   });
 
-  const token = await at.toJwt();
-  return NextResponse.json({ token, serverUrl: LIVEKIT_URL, room: roomName, agentName });
-}
-
-export async function GET(request: NextRequest) {
-  return handleToken(request);
-}
-
-export async function POST(request: NextRequest) {
-  return handleToken(request);
+  return NextResponse.json({ token: await at.toJwt(), serverUrl: LIVEKIT_URL });
 }
