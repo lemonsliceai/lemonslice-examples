@@ -15,8 +15,8 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "@livekit/agents": "^1.0.46",
-    "@livekit/agents-plugin-lemonslice": "^1.0.46",
+    "@livekit/agents": "^1.11.1",
+    "@livekit/agents-plugin-lemonslice": "^1.11.1",
     "@livekit/noise-cancellation-node": "^0.1.9",
     "dotenv": "^17.3.1"
   },

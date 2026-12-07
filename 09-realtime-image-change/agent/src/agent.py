@@ -23,12 +23,11 @@ from livekit.agents import (
     Agent,
     AgentServer,
     AgentSession,
+    CloseEvent,
     RunContext,
-    TurnHandlingOptions,
     function_tool,
     inference,
     room_io,
-    utils,
 )
 from livekit.plugins import lemonslice, noise_cancellation
 from livekit.rtc import DataPacket
@@ -67,6 +66,12 @@ SCENE_IMAGES: dict[str, pathlib.Path] = {
 AGENT_NAME = os.getenv("AGENT_NAME")
 if not AGENT_NAME:
     raise RuntimeError("Missing required env var: AGENT_NAME")
+
+# The browser listens on this data topic and ends the call on these messages
+# (see src/components/AgentCallUI.tsx).
+ROOM_MESSAGE_TOPIC = "lemonslice/message"
+# How long to wait for the avatar's video after starting it. The browser gives up at 60s.
+AVATAR_JOIN_TIMEOUT_S = 45
 
 ASSISTANT_INSTRUCTIONS = """
 You are Jess, an AI avatar powered by LemonSlice.
@@ -109,6 +114,9 @@ class CallState:
         self.image_bytes = image_bytes
         self.image_ready = asyncio.Event()
         self.image_change_gate = ImageChangeCompleteGate()
+        # The avatar's completion events don't say which update they belong to,
+        # so run one image change at a time.
+        self.image_change_lock = asyncio.Lock()
         self.edit_task: asyncio.Task[Any] | None = None
         self._bg_tasks: set[asyncio.Task[Any]] = set()
 
@@ -118,6 +126,31 @@ class CallState:
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
         return task
+
+
+async def apply_image_and_wait(
+    room: rtc.Room,
+    state: CallState,
+    *,
+    image_url: str | None = None,
+    image_base64: str | None = None,
+) -> str | None:
+    """Apply one image and wait for the avatar to finish showing it.
+
+    Returns ``complete`` or ``error`` from the avatar, ``rejected`` if LemonSlice
+    refused the update, or ``None`` on timeout.
+    """
+    async with state.image_change_lock:
+        generation = await apply_image_and_notify(
+            room,
+            lemonslice_session_id=state.session_id,
+            image_url=image_url,
+            image_base64=image_base64,
+            image_change_gate=state.image_change_gate,
+        )
+        if generation is None:
+            return "rejected"
+        return await state.image_change_gate.wait(generation)
 
 
 class Assistant(Agent):
@@ -149,15 +182,9 @@ class Assistant(Agent):
             logger.exception("Failed to load local preset %s", path)
             return f"Could not load the local {label} image preset."
 
-        generation = await apply_image_and_notify(
-            self._room,
-            lemonslice_session_id=state.session_id,
-            image_base64=image_base64,
-            image_change_gate=state.image_change_gate,
-        )
-        if generation is None:
+        outcome = await apply_image_and_wait(self._room, state, image_base64=image_base64)
+        if outcome == "rejected":
             return f"Could not apply the {label} image via LemonSlice control update-image."
-        outcome = await state.image_change_gate.wait(generation)
         if outcome != "complete":
             logger.warning(
                 "Image change %s after %s update", outcome or "timeout", label
@@ -294,24 +321,14 @@ async def _handle_set_image(
                 {"message": "Invalid image upload."},
             )
             return
-        generation = await apply_image_and_notify(
-            room,
-            lemonslice_session_id=state.session_id,
-            image_base64=raw_b64,
-            image_change_gate=state.image_change_gate,
-        )
+        outcome = await apply_image_and_wait(room, state, image_base64=raw_b64)
         fail_message = "LemonSlice rejected the uploaded image."
     else:
         applied_url = image_url.strip()
-        generation = await apply_image_and_notify(
-            room,
-            lemonslice_session_id=state.session_id,
-            image_url=applied_url,
-            image_change_gate=state.image_change_gate,
-        )
+        outcome = await apply_image_and_wait(room, state, image_url=applied_url)
         fail_message = "LemonSlice rejected the image URL."
 
-    if generation is None:
+    if outcome == "rejected":
         await publish_agent_event(
             room,
             "image_update_failed",
@@ -319,7 +336,6 @@ async def _handle_set_image(
         )
         return
 
-    outcome = await state.image_change_gate.wait(generation)
     if outcome == "complete":
         state.image_url = applied_url
         state.image_bytes = applied_bytes
@@ -385,17 +401,19 @@ async def _handle_image_edit(
         )
         return
 
+    # Edit what the avatar shows now. The agent tracks that across tools, uploads
+    # and edits; the browser's `source_image_url` can be stale (e.g. after a tool
+    # swapped the image), so it's only a fallback.
     source = data.get("source_image_url")
     source_url: str | None = None
     source_bytes: bytes | None = None
-    if isinstance(source, str) and source.strip().startswith(("http://", "https://")):
-        source_url = source.strip()
-    elif state.image_bytes is not None:
+    if state.image_bytes is not None:
         source_bytes = state.image_bytes
     elif state.image_url:
         source_url = state.image_url
+    elif isinstance(source, str) and source.strip().startswith(("http://", "https://")):
+        source_url = source.strip()
     else:
-        # Fall back to the local base preset.
         source_bytes = AGENT_IMAGE_PATH.read_bytes()
 
     if not state.image_ready.is_set():
@@ -445,44 +463,24 @@ async def _handle_image_edit(
             applied_bytes = decode_image_base64_field(normalized_b64)
     except Exception:
         logger.exception("Failed to normalize edited image; falling back to URL")
-        generation = await apply_image_and_notify(
-            room,
-            lemonslice_session_id=state.session_id,
-            image_url=new_url,
-            image_change_gate=state.image_change_gate,
-        )
-        if generation is None:
-            await publish_agent_event(
-                room,
-                "image_update_failed",
-                {
-                    "request_id": request_id,
-                    "message": "Could not apply the edited image to the avatar.",
-                },
-            )
-            return
+        outcome = await apply_image_and_wait(room, state, image_url=new_url)
         pending_url, pending_bytes = new_url, None
     else:
-        generation = await apply_image_and_notify(
-            room,
-            lemonslice_session_id=state.session_id,
-            image_base64=normalized_b64,
-            image_change_gate=state.image_change_gate,
-        )
-        if generation is None:
-            await publish_agent_event(
-                room,
-                "image_update_failed",
-                {
-                    "request_id": request_id,
-                    "message": "Could not apply the edited image to the avatar.",
-                },
-            )
-            return
+        outcome = await apply_image_and_wait(room, state, image_base64=normalized_b64)
         pending_url, pending_bytes = new_url, applied_bytes
 
+    if outcome == "rejected":
+        await publish_agent_event(
+            room,
+            "image_update_failed",
+            {
+                "request_id": request_id,
+                "message": "Could not apply the edited image to the avatar.",
+            },
+        )
+        return
+
     logger.info("Nano Banana edit applied request_id=%s", request_id)
-    outcome = await state.image_change_gate.wait(generation)
     if outcome == "complete":
         state.image_url = pending_url
         state.image_bytes = pending_bytes
@@ -495,55 +493,110 @@ async def _handle_image_edit(
         )
 
 
+def avatar_video_options(supports_vp9: bool) -> dict:
+    """VP9 with SVC where the browser supports it, otherwise VP8 with simulcast.
+
+    Both adapt the avatar's video quality to each viewer's bandwidth.
+    """
+    if supports_vp9:
+        return {"video_codec": "vp9", "scalability_mode": "L3T3_KEY"}
+    return {"video_codec": "vp8", "simulcast": True}
+
+
+async def publish_room_message(room: rtc.Room, msg_type: str, message: str) -> None:
+    try:
+        await room.local_participant.publish_data(
+            json.dumps({"type": msg_type, "message": message}).encode(),
+            reliable=True,
+            topic=ROOM_MESSAGE_TOPIC,
+        )
+    except Exception:
+        logger.exception("Could not send %s to the room", msg_type)
+
+
 @server.rtc_session(agent_name=AGENT_NAME)
 async def lemonslice_agent(ctx: agents.JobContext) -> None:
+    # Set by the token route from the browser's codec support.
+    metadata = json.loads(ctx.job.metadata or "{}")
+
     session = AgentSession(
-        llm=inference.LLM(model="openai/gpt-4o-mini"),
+        llm=inference.LLM(model="google/gemma-4-31b-it"),
         stt=inference.STT(model="deepgram/nova-3", language="en"),
         tts="cartesia/sonic-3:9626c31c-bec5-4cca-baa8-f8ba9e84c8bc",
-        turn_handling=TurnHandlingOptions(
-            interruption={"resume_false_interruption": True},
-        ),
     )
+
+    # The session closes itself after unrecoverable STT/LLM/TTS errors. Tell the
+    # browser, then end the job; the avatar leaves when the agent does.
+    @session.on("close")
+    def on_session_close(ev: CloseEvent) -> None:
+        if ev.error is None:
+            return
+
+        async def end() -> None:
+            await publish_room_message(
+                ctx.room, "pipeline_error", "The agent hit an error. Please try again."
+            )
+            ctx.shutdown(reason="pipeline error")
+
+        asyncio.create_task(end())
 
     await ctx.connect()
 
+    # The user may have cancelled while this job was starting. Don't start an
+    # avatar for an empty room.
+    try:
+        await asyncio.wait_for(ctx.wait_for_participant(), timeout=10)
+    except asyncio.TimeoutError:
+        logger.info("The user left before the call started")
+        ctx.shutdown(reason="user left")
+        return
+
     avatar = lemonslice.AvatarSession(
         agent_image_url=AGENT_IMAGE_URL,
-        # Recommended. Adapts video quality to each viewer's bandwidth
-        simulcast=True,
+        **avatar_video_options(metadata.get("supports_vp9") is True),
     )
 
-    session_id = await avatar.start(session, room=ctx.room)
-    state = CallState(
-        session_id=session_id,
-        image_url=AGENT_IMAGE_URL,
-        image_bytes=AGENT_IMAGE_PATH.read_bytes() if AGENT_IMAGE_PATH.exists() else None,
-    )
+    try:
+        session_id = await avatar.start(session, room=ctx.room)
+        state = CallState(
+            session_id=session_id,
+            image_url=AGENT_IMAGE_URL,
+            image_bytes=AGENT_IMAGE_PATH.read_bytes() if AGENT_IMAGE_PATH.exists() else None,
+        )
 
-    register_image_change_complete_listener(ctx.room, state.image_change_gate)
-    _register_set_image_listener(ctx.room, state=state, session=session)
-    _register_image_edit_listener(ctx.room, state=state, session=session)
+        register_image_change_complete_listener(ctx.room, state.image_change_gate)
+        _register_set_image_listener(ctx.room, state=state, session=session)
+        _register_image_edit_listener(ctx.room, state=state, session=session)
 
-    await session.start(
-        room=ctx.room,
-        agent=Assistant(room=ctx.room, state=state),
-        room_options=room_io.RoomOptions(
-            audio_input=room_io.AudioInputOptions(
-                noise_cancellation=noise_cancellation.BVC(),
+        await session.start(
+            room=ctx.room,
+            agent=Assistant(room=ctx.room, state=state),
+            room_options=room_io.RoomOptions(
+                audio_input=room_io.AudioInputOptions(
+                    noise_cancellation=noise_cancellation.BVC(),
+                ),
+                audio_output=False,
             ),
-            audio_output=False,
-        ),
-    )
+        )
+        await avatar.wait_for_join(timeout=AVATAR_JOIN_TIMEOUT_S)
+    except Exception as e:
+        logger.exception("Avatar failed to start")
+        reason = (
+            "The avatar didn't join in time."
+            if isinstance(e, asyncio.TimeoutError)
+            else f"The avatar couldn't start: {e}"
+        )
+        await publish_room_message(ctx.room, "startup_failure", reason)
+        ctx.shutdown(reason="avatar startup failure")
+        return
 
-    # Wait for the LemonSlice avatar (AGENT participant) before updates / first reply.
-    await utils.wait_for_agent(ctx.room)
     state.image_ready.set()
     logger.info("Avatar joined; image updates enabled")
 
     await session.generate_reply(
         instructions=(
-            "Greet the user briefly and let them know you can change apperance (suggest one of the tool call options)"
+            "Greet the user briefly and let them know you can change appearance "
+            "(suggest one of the tool call options)"
         )
     )
 
