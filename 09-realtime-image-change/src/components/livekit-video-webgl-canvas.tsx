@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import {
   HERO_CANVAS_PAD_CSS,
   heroIdlePointer,
@@ -623,16 +623,19 @@ export function LivekitVideoWebGLCanvas({
   const pointerTargetRef = useRef({ x: 0, y: 0 });
   const pointerSmoothedRef = useRef({ x: 0, y: 0 });
   const pointerReducedMotionRef = useRef(false);
-  callExpandedRef.current = callExpanded;
-  debugShaderSurfaceRef.current = debugShaderSurface;
-  isLoadingRef.current = isLoading;
-  transitionLoadingRef.current = transitionLoading;
-  characterTransitionLoadingRef.current = characterTransitionLoading;
-  shaderParamsRef.current = shaderParams;
-  placeholderOffsetYPxRef.current = placeholderOffsetYPx;
-  layoutCssWidthRef.current = layoutCssWidth;
-  layoutCssHeightRef.current = layoutCssHeight;
-  onFrameRef.current = onFrame;
+  // The render loop reads the latest props through these refs.
+  useLayoutEffect(() => {
+    callExpandedRef.current = callExpanded;
+    debugShaderSurfaceRef.current = debugShaderSurface;
+    isLoadingRef.current = isLoading;
+    transitionLoadingRef.current = transitionLoading;
+    characterTransitionLoadingRef.current = characterTransitionLoading;
+    shaderParamsRef.current = shaderParams;
+    placeholderOffsetYPxRef.current = placeholderOffsetYPx;
+    layoutCssWidthRef.current = layoutCssWidth;
+    layoutCssHeightRef.current = layoutCssHeight;
+    onFrameRef.current = onFrame;
+  });
 
   useEffect(() => {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");

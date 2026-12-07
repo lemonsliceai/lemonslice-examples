@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type { VideoTrack } from "livekit-client";
 import { cn } from "@/lib/utils";
 import {
@@ -9,6 +9,9 @@ import {
 } from "@/components/livekit-video-webgl-canvas";
 
 const COMPACT_SIZE_PX = 250;
+
+// WebGL support doesn't change, so there is nothing to subscribe to.
+const subscribeNever = () => () => {};
 
 /** Match `rounded-3xl` in this example. */
 const CALL_CORNER_RADIUS_PX = 24;
@@ -40,11 +43,8 @@ export function AgentVideoView({
   className,
 }: AgentVideoViewProps) {
   const liveVideoRef = useRef<HTMLVideoElement>(null);
-  const [webglOk, setWebglOk] = useState(false);
-
-  useEffect(() => {
-    setWebglOk(isLivekitWebGLAvailable());
-  }, []);
+  // False on the server and during hydration, then the cached browser check.
+  const webglOk = useSyncExternalStore(subscribeNever, isLivekitWebGLAvailable, () => false);
 
   useEffect(() => {
     const el = liveVideoRef.current;
