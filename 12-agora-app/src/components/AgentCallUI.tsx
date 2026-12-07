@@ -50,11 +50,11 @@ async function loadAgora() {
   return AgoraRTC;
 }
 
-function stopAgent(agentId: string) {
+function stopAgent(session: CallSession) {
   void fetch("/api/session/stop", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ agentId }),
+    body: JSON.stringify({ agentId: session.agentId, channel: session.channel }),
     keepalive: true,
   }).catch((e) => console.error("Couldn't stop the agent:", e));
 }
@@ -272,7 +272,9 @@ export default function AgentCallUI({ placeholderVideoUrl, className }: AgentCal
       if (!current) return;
       navigator.sendBeacon(
         "/api/session/stop",
-        new Blob([JSON.stringify({ agentId: current.agentId })], { type: "application/json" }),
+        new Blob([JSON.stringify({ agentId: current.agentId, channel: current.channel })], {
+          type: "application/json",
+        }),
       );
     };
     window.addEventListener("pagehide", onPageHide);
@@ -308,7 +310,7 @@ export default function AgentCallUI({ placeholderVideoUrl, className }: AgentCal
     const current = sessionRef.current;
     if (current) {
       sessionRef.current = null;
-      stopAgent(current.agentId);
+      stopAgent(current);
     }
     setSession(null);
     if (reason) setNotice((prev) => prev ?? reason);

@@ -1,12 +1,15 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { RtcRole, RtcTokenBuilder } from "agora-token";
+import { ConvoAITokenBuilder, RtcRole, RtcTokenBuilder } from "agora-token";
 
 /**
  * Starts and stops an Agora Conversational AI agent whose voice is rendered by a
  * LemonSlice avatar. Agora runs speech-to-text, the LLM and text-to-speech, and
  * streams the TTS audio to LemonSlice, which publishes the avatar's video and
  * lip-synced audio into the channel under AVATAR_UID.
+ *
+ * The LLM and TTS use Agora's managed mode, so they run on Agora's credentials and
+ * need no API keys of their own: https://docs.agora.io/en/ai/build/managed-mode
  *
  * Docs: https://lemonslice.com/docs/agora and
  * https://docs.agora.io/en/ai/models/avatar/lemonslice
@@ -37,11 +40,7 @@ If the user gets inappropriate, steer the conversation back to acceptable topics
 const REQUIRED_ENV = [
   "AGORA_APP_ID",
   "AGORA_APP_CERTIFICATE",
-  "AGORA_CUSTOMER_ID",
-  "AGORA_CUSTOMER_SECRET",
   "LEMONSLICE_API_KEY",
-  "OPENAI_API_KEY",
-  "CARTESIA_API_KEY",
 ] as const;
 
 type Env = Record<(typeof REQUIRED_ENV)[number], string>;
@@ -66,9 +65,23 @@ function rtcToken(env: Env, channel: string, uid: number): string {
   );
 }
 
-function authHeader(env: Env): string {
-  const credentials = Buffer.from(`${env.AGORA_CUSTOMER_ID}:${env.AGORA_CUSTOMER_SECRET}`).toString("base64");
-  return `Basic ${credentials}`;
+/**
+ * Agora's recommended REST auth: one token with RTC and RTM privileges for the agent's
+ * channel and UID, sent as the Authorization header and as the agent's join token.
+ * https://docs.agora.io/en/conversational-ai/rest-api/restful-authentication
+ */
+function agentToken(env: Env, channel: string): string {
+  return ConvoAITokenBuilder.buildToken(
+    env.AGORA_APP_ID,
+    env.AGORA_APP_CERTIFICATE,
+    channel,
+    String(AGENT_UID),
+    TOKEN_TTL_SECONDS,
+  );
+}
+
+function authHeader(token: string): string {
+  return `agora token="${token}"`;
 }
 
 export type CallSession = {
@@ -84,20 +97,23 @@ export type CallSession = {
 export async function startAgent(): Promise<CallSession> {
   const env = readEnv();
   const channel = `lemonslice-${randomUUID()}`;
+  const token = agentToken(env, channel);
 
   const body = {
     name: channel,
     properties: {
       channel,
-      token: rtcToken(env, channel, AGENT_UID),
+      token,
       agent_rtc_uid: String(AGENT_UID),
       remote_rtc_uids: [String(USER_UID)],
       // Leave this many seconds after the user leaves the channel.
       idle_timeout: 30,
       asr: { vendor: "ares", language: "en-US" },
       llm: {
+        credential_mode: "managed",
+        vendor: "openai",
+        style: "openai",
         url: "https://api.openai.com/v1/chat/completions",
-        api_key: env.OPENAI_API_KEY,
         system_messages: [{ role: "system", content: SYSTEM_PROMPT }],
         greeting_message: "Hi, I'm Jess. How can I help you today?",
         failure_message: "Sorry, I ran into a problem. Could you say that again?",
@@ -105,10 +121,10 @@ export async function startAgent(): Promise<CallSession> {
         params: { model: OPENAI_MODEL },
       },
       tts: {
+        credential_mode: "managed",
         vendor: "cartesia",
         params: {
-          api_key: env.CARTESIA_API_KEY,
-          model_id: "sonic-3",
+          model_id: "sonic-3.6",
           voice: { mode: "id", id: CARTESIA_VOICE_ID },
           output_format: { container: "raw", sample_rate: AUDIO_SAMPLE_RATE },
           language: "en",
@@ -135,7 +151,7 @@ export async function startAgent(): Promise<CallSession> {
 
   const res = await fetch(`${AGORA_API_BASE}/${env.AGORA_APP_ID}/join`, {
     method: "POST",
-    headers: { Authorization: authHeader(env), "Content-Type": "application/json" },
+    headers: { Authorization: authHeader(token), "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const data = (await res.json().catch(() => ({}))) as { agent_id?: string; detail?: string; reason?: string };
@@ -155,11 +171,11 @@ export async function startAgent(): Promise<CallSession> {
 }
 
 /** Stops the agent; Agora then ends the LemonSlice avatar session. */
-export async function stopAgent(agentId: string): Promise<void> {
+export async function stopAgent(agentId: string, channel: string): Promise<void> {
   const env = readEnv();
   const res = await fetch(`${AGORA_API_BASE}/${env.AGORA_APP_ID}/agents/${encodeURIComponent(agentId)}/leave`, {
     method: "POST",
-    headers: { Authorization: authHeader(env) },
+    headers: { Authorization: authHeader(agentToken(env, channel)) },
   });
   // 404: the agent already left (e.g. its idle timeout fired).
   if (!res.ok && res.status !== 404) {

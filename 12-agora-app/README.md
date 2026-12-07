@@ -6,7 +6,7 @@ There is no agent process to run: a Next.js app starts the agent with one call t
 
 ## Setup
 
-1. **Agora project.** In the [Agora console](https://console.agora.io/), create a project with an App Certificate (secure mode) and note its **App ID** and **App Certificate**. Under your account menu, open **RESTful API Keys** and create a **Customer ID** and **Customer Secret**. Conversational AI Engine is on by default for new projects.
+1. **Agora project.** In the [Agora console](https://console.agora.io/), create a project with an App Certificate (secure mode) and note its **App ID** and **App Certificate**. Conversational AI Engine is on by default for new projects.
 
 2. **Environment.**
 
@@ -16,13 +16,10 @@ There is no agent process to run: a Next.js app starts the agent with one call t
 
    | Variable | Used for |
    | --- | --- |
-   | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE` | Joining the channel and signing tokens for the user, agent and avatar |
-   | `AGORA_CUSTOMER_ID`, `AGORA_CUSTOMER_SECRET` | Starting and stopping the agent with Agora's REST API |
+   | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE` | Signing the tokens for the user, agent and avatar, and for Agora's REST API |
    | `LEMONSLICE_API_KEY` | The avatar. Get one in the [Developer Portal](https://lemonslice.com/developers). |
-   | `OPENAI_API_KEY` | The agent's LLM (`gpt-4.1-mini`) |
-   | `CARTESIA_API_KEY` | The agent's voice (Cartesia `sonic-3`) |
 
-   Speech-to-text uses Agora's built-in ARES engine, so it needs no key.
+   The agent's models need no keys: speech-to-text is Agora's built-in ARES engine, and the LLM (OpenAI `gpt-4.1-mini`) and voice (Cartesia `sonic-3.6`) run in Agora's [managed mode](https://docs.agora.io/en/ai/build/managed-mode) on Agora's credentials. To use your own provider accounts, drop `credential_mode: "managed"` from the `llm` and `tts` blocks in `src/lib/agora-agent.ts` and add your API keys there.
 
 3. **Install and run.**
 
