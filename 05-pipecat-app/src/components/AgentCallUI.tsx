@@ -263,7 +263,9 @@ function AgentCallUIInner({
       await callObject.join({
         url: data.room_url,
         token: data.token,
-        audioSource: false,
+        // Join muted; the mic turns on once the avatar is ready. audioSource: false
+        // would stop Daily from ever turning it on.
+        startAudioOff: true,
         videoSource: false,
       });
       setMicEnabled(false);
