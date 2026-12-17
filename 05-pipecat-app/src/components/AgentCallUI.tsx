@@ -7,6 +7,7 @@ import {
   useCallObject,
   useDaily,
   useDailyEvent,
+  useLocalSessionId,
   useParticipantIds,
   useVideoTrack,
 } from "@daily-co/daily-react";
@@ -82,7 +83,6 @@ function AgentCallUIInner({
   const [callActive, setCallActive] = useState(false);
   const [sessionState, setSessionState] = useState<{ roomUrl: string; token: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [micEnabled, setMicEnabled] = useState(false);
   const [micPending, setMicPending] = useState(false);
   const [isBotReady, setIsBotReady] = useState(false);
   const [message, setMessage] = useState("");
@@ -132,7 +132,6 @@ function AgentCallUIInner({
       setToastVisible(false);
       setToastMessage("");
       setIsBotReady(false);
-      setMicEnabled(false);
       setSessionState(null);
       setCallActive(false);
       setNotice(nextNotice);
@@ -193,6 +192,10 @@ function AgentCallUIInner({
   const videoTrackState = useVideoTrack(selectedRemoteParticipantId ?? "local");
   const audioTrack = selectedRemoteParticipantId ? (audioTrackState.persistentTrack ?? null) : null;
   const videoTrack = selectedRemoteParticipantId ? (videoTrackState.persistentTrack ?? null) : null;
+  // Follows Daily's own track state, which updates after setLocalAudio settles.
+  // isOff also covers a mic the browser blocked.
+  const localSessionId = useLocalSessionId();
+  const micEnabled = !useAudioTrack(localSessionId).isOff;
 
   useAvatarReady(videoTrack, {
     enabled: Boolean(selectedRemoteParticipantId),
@@ -204,7 +207,6 @@ function AgentCallUIInner({
     void (async () => {
       try {
         await callObject.setLocalAudio(isBotReady);
-        setMicEnabled(isBotReady && Boolean(callObject.localAudio()));
       } catch (error) {
         console.error("Failed to set mic state", error);
       }
@@ -268,7 +270,6 @@ function AgentCallUIInner({
         startAudioOff: true,
         videoSource: false,
       });
-      setMicEnabled(false);
     } catch (error) {
       console.error("Failed to join Daily room", error);
       if (generation === callGenerationRef.current) {
@@ -291,9 +292,7 @@ function AgentCallUIInner({
     if (!callObject) return;
     setMicPending(true);
     try {
-      const nextValue = !micEnabled;
-      await callObject.setLocalAudio(nextValue);
-      setMicEnabled(nextValue);
+      await callObject.setLocalAudio(!micEnabled);
     } catch (error) {
       console.error("Failed to toggle mic", error);
     } finally {
