@@ -1,4 +1,5 @@
 import {
+  DEFAULT_API_CONNECT_OPTIONS,
   type JobContext,
   inference,
   ServerOptions,
@@ -120,6 +121,8 @@ export default defineAgent({
       agentImageUrl: AGENT_IMAGE_URL,
       agentPrompt: "A person talking.",
       extraPayload: avatarVideoOptions(metadata.supports_vp9 === true),
+      // Allow time for a new image to be optimized on first use
+      connOptions: { ...DEFAULT_API_CONNECT_OPTIONS, timeoutMs: 45_000 },
     });
 
     try {
