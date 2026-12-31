@@ -9,12 +9,11 @@ import json
 import logging
 import os
 import time
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from lemonslice_bridge.agent import AgentCallbacks, AgentError
 from lemonslice_bridge.audio import (
     BRIDGE_SAMPLE_RATE,
     AudioFormat,
@@ -29,31 +28,14 @@ ELEVENLABS_WEBSOCKET_URL = "wss://api.elevenlabs.io/v1/convai/conversation"
 KEEPALIVE_INTERVAL_SECONDS = 20
 
 
-class ElevenLabsError(RuntimeError):
+class ElevenLabsError(AgentError):
     """An ElevenLabs API or WebSocket failure."""
-
-
-@dataclass(frozen=True)
-class AgentAudioChunk:
-    pcm16: bytes
-    sample_rate: int
-    event_id: int
-
-
-@dataclass
-class ElevenLabsCallbacks:
-    on_ready: Callable[[str], Awaitable[None]]
-    on_audio: Callable[[AgentAudioChunk], Awaitable[None]]
-    on_interruption: Callable[[int | None], Awaitable[None]]
-    on_agent_response: Callable[[str], Awaitable[None]]
-    on_user_transcript: Callable[[str], Awaitable[None]]
-    on_closed: Callable[[str], Awaitable[None]]
 
 
 class ElevenLabsAgent:
     """A single conversation with an ElevenLabs agent."""
 
-    def __init__(self, callbacks: ElevenLabsCallbacks) -> None:
+    def __init__(self, callbacks: AgentCallbacks) -> None:
         self._callbacks = callbacks
         self._websocket: websockets.ClientConnection | None = None
         self._receive_task: asyncio.Task | None = None
@@ -95,6 +77,9 @@ class ElevenLabsAgent:
 
     async def send_user_message(self, text: str) -> None:
         await self._send({"type": "user_message", "text": text})
+
+    async def handle_browser_command(self, command: dict) -> None:
+        pass
 
     async def send_user_activity(self) -> None:
         await self._send({"type": "user_activity"})
@@ -164,11 +149,11 @@ class ElevenLabsAgent:
             if event_id is not None:
                 self._interrupted_event_id = max(self._interrupted_event_id, event_id)
             self._output_resampler.reset()
-            await self._callbacks.on_interruption(event_id)
+            await self._callbacks.on_interruption()
 
         elif event_type == "agent_response":
             text = (event.get("agent_response_event") or {}).get("agent_response", "")
-            await self._callbacks.on_agent_response(text)
+            await self._callbacks.on_response_end(text)
 
         elif event_type == "user_transcript":
             text = (event.get("user_transcription_event") or {}).get("user_transcript", "")
@@ -215,13 +200,7 @@ class ElevenLabsAgent:
             return
 
         pcm16 = to_bridge_pcm16(raw, self.output_format, self._output_resampler)
-        await self._callbacks.on_audio(
-            AgentAudioChunk(
-                pcm16=pcm16,
-                sample_rate=BRIDGE_SAMPLE_RATE,
-                event_id=event_id if event_id is not None else 0,
-            )
-        )
+        await self._callbacks.on_audio(pcm16)
 
     async def _keepalive_loop(self) -> None:
         try:

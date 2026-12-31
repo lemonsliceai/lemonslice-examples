@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "FastAPI bridge for ElevenLabs Conversational AI and LemonSlice over LiveKit"
 requires-python = ">=3.11"
 dependencies = [
+    "aiortc>=1.18.1",
     "fastapi>=0.115.0",
     "httpx>=0.27.0",
     "livekit-api>=1.0.0",
