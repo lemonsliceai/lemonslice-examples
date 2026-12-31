@@ -29,7 +29,9 @@ from lemonslice_bridge.providers.turns import SpeechTurns
 logger = logging.getLogger(__name__)
 BLAND_API_URL = "https://api.bland.ai"
 BLAND_STREAM_URL = "wss://stream-v2.aws.dc8.bland.ai/ws/connect/blandshared"
-BLAND_SAMPLE_RATE = 48000
+# Bland sends 1024-sample packets on a 44.1 kHz clock whatever rate is asked for;
+# at 48 kHz the audio arrives 8% slower than real time and the avatar stutters.
+BLAND_SAMPLE_RATE = 44100
 FRAME_BYTES = BLAND_SAMPLE_RATE // 50 * 2  # 20 ms, as the SDK sends
 
 

@@ -101,7 +101,7 @@ Code: [`providers/retell.py`](backend/src/lemonslice_bridge/providers/retell.py)
 | `BLAND_API_KEY` | An API key from the Bland dashboard |
 | `BLAND_AGENT_ID` | A Bland web agent (`POST https://api.bland.ai/v1/agents`) |
 
-Code: [`providers/bland.py`](backend/src/lemonslice_bridge/providers/bland.py). It authorizes a web agent session and opens the stream socket that Bland's [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser, sending and receiving 48 kHz PCM16. That socket isn't documented as a public API, and Bland lists web agents under its legacy APIs. Turns come from the agent's audio level, as for Retell. Voice only: the message box is greyed out. In testing, the user's interruption landed in a pause between sentences, so a mid-word interruption wasn't exercised.
+Code: [`providers/bland.py`](backend/src/lemonslice_bridge/providers/bland.py). It authorizes a web agent session and opens the stream socket that Bland's [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser, sending and receiving 44.1 kHz PCM16. Bland paces its audio at 44.1 kHz whatever rate is requested, so at 48 kHz it falls behind real time and the avatar stutters. That socket isn't documented as a public API, and Bland lists web agents under its legacy APIs. Turns come from the agent's audio level, as for Retell. Voice only: the message box is greyed out. In testing, the user's interruption landed in a pause between sentences, so a mid-word interruption wasn't exercised.
 
 ### Platforms without turn events
 
