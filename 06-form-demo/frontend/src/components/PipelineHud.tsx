@@ -91,7 +91,7 @@ export function PipelineHud({ pipeline }: { pipeline: PipelineTimes }) {
   return (
     <aside className="w-full min-w-0 rounded-[10px] border border-white/25 bg-black p-3 font-geist-mono text-[11px] text-white/50">
       <div className="mb-2 min-w-0">
-        <LemonSliceLogo forceShowText fill="#fafafa" className="!justify-start" />
+        <LemonSliceLogo className="text-[#fafafa]" />
       </div>
       <header className="mb-3">
         This agent can dynamically fill out forms for you. Try asking the agent to schedule a demo. 

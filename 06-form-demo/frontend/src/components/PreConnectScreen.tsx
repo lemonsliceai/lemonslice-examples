@@ -29,7 +29,7 @@ export function PreConnectScreen({ onStart, isJoining, notice }: Props) {
   return (
     <main className="preconnect-screen-root flex h-[100dvh] w-full flex-col items-center gap-6 overflow-y-auto bg-white px-6 py-14">
       <div>
-        <LemonSliceLogo forceShowText fill="#0a0a0a" scale={1.2} />
+        <LemonSliceLogo className="text-[#0a0a0a]" />
       </div>
 
       <section className="flex flex-col items-center gap-2 text-center text-accent">
