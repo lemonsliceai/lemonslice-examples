@@ -7,6 +7,7 @@ user was already talking as the agent went quiet.
 from __future__ import annotations
 
 import array
+import asyncio
 import math
 import time
 
@@ -15,6 +16,7 @@ from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 
 FRAME_SAMPLES = BRIDGE_SAMPLE_RATE // 50  # 20 ms
 FRAME_BYTES = FRAME_SAMPLES * 2
+FRAME_SECONDS = FRAME_SAMPLES / BRIDGE_SAMPLE_RATE
 SPEECH_RMS = 500  # PCM16 level that counts as speech
 END_OF_TURN_SECONDS = 0.6
 END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * BRIDGE_SAMPLE_RATE)
@@ -38,6 +40,9 @@ class SpeechTurns:
         self._last_agent_speech = 0.0
         # Samples, not wall time: a buffered burst must end turns where a paced stream does.
         self._quiet_samples = 0
+        # When each agent frame would play if the stream were paced, so a burst
+        # is judged on the same timeline as user audio.
+        self._agent_clock = 0.0
         self._user_speech_started: float | None = None
         self._last_user_speech = 0.0
 
@@ -57,10 +62,11 @@ class SpeechTurns:
         while len(self._pending) >= FRAME_BYTES:
             frame = bytes(self._pending[:FRAME_BYTES])
             del self._pending[:FRAME_BYTES]
-            await self._on_frame(frame)
+            self._agent_clock = max(self._agent_clock, time.monotonic())
+            await self._on_frame(frame, self._agent_clock)
+            self._agent_clock += FRAME_SECONDS
 
-    async def _on_frame(self, frame: bytes) -> None:
-        now = time.monotonic()
+    async def _on_frame(self, frame: bytes, now: float) -> None:
         loud = rms(frame) >= SPEECH_RMS
 
         if not self._agent_speaking:
@@ -85,6 +91,10 @@ class SpeechTurns:
             return
 
         self._agent_speaking = False
+        # A burst ran ahead of real time: let user audio catch up before judging.
+        ahead = now - time.monotonic()
+        if ahead > 0:
+            await asyncio.sleep(ahead)
         user_cut_in = (
             self._user_speech_started is not None
             and self._user_speech_started <= self._last_agent_speech + 0.1
