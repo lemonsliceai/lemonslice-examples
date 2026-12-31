@@ -19,7 +19,11 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE, PCM16Resampler
+from lemonslice_bridge.audio import (
+    AGENT_SAMPLE_RATE,
+    BRIDGE_SAMPLE_RATE,
+    PCM16Resampler,
+)
 from lemonslice_bridge.providers.turns import SpeechTurns
 
 logger = logging.getLogger(__name__)
@@ -36,7 +40,7 @@ class BlandAgent:
         self._receive_task: asyncio.Task | None = None
         self._turns = SpeechTurns(callbacks)
         self._upsampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, BLAND_SAMPLE_RATE)
-        self._downsampler = PCM16Resampler(BLAND_SAMPLE_RATE, BRIDGE_SAMPLE_RATE)
+        self._downsampler = PCM16Resampler(BLAND_SAMPLE_RATE, AGENT_SAMPLE_RATE)
         self._mic = bytearray()
 
     async def connect(self) -> None:

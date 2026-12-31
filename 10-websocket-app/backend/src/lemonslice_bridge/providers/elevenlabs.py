@@ -15,6 +15,7 @@ from websockets.exceptions import ConnectionClosed
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
 from lemonslice_bridge.audio import (
+    AGENT_SAMPLE_RATE,
     BRIDGE_SAMPLE_RATE,
     AudioFormat,
     PCM16Resampler,
@@ -44,9 +45,9 @@ class ElevenLabsAgent:
         self._last_send_time = 0.0
 
         self.conversation_id: str | None = None
-        self.output_format = AudioFormat("pcm", BRIDGE_SAMPLE_RATE)
+        self.output_format = AudioFormat("pcm", AGENT_SAMPLE_RATE)
         self.input_format = AudioFormat("pcm", BRIDGE_SAMPLE_RATE)
-        self._output_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, BRIDGE_SAMPLE_RATE)
+        self._output_resampler = PCM16Resampler(AGENT_SAMPLE_RATE, AGENT_SAMPLE_RATE)
         self._input_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, BRIDGE_SAMPLE_RATE)
         # ElevenLabs can still deliver audio from a response after interrupting
         # it; audio whose event_id is at or below this belongs to a cut-off response.
@@ -176,7 +177,7 @@ class ElevenLabsAgent:
         self.conversation_id = metadata.get("conversation_id")
         self.output_format = parse_audio_format(metadata.get("agent_output_audio_format"))
         self.input_format = parse_audio_format(metadata.get("user_input_audio_format"))
-        self._output_resampler = PCM16Resampler(self.output_format.sample_rate, BRIDGE_SAMPLE_RATE)
+        self._output_resampler = PCM16Resampler(self.output_format.sample_rate, AGENT_SAMPLE_RATE)
         self._input_resampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, self.input_format.sample_rate)
         logger.info(
             "ElevenLabs conversation %s ready (agent out=%s, user in=%s)",

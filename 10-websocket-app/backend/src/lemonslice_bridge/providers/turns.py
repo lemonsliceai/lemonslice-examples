@@ -12,14 +12,14 @@ import math
 import time
 
 from lemonslice_bridge.agent import AgentCallbacks
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
+from lemonslice_bridge.audio import AGENT_SAMPLE_RATE
 
-FRAME_SAMPLES = BRIDGE_SAMPLE_RATE // 50  # 20 ms
+FRAME_SAMPLES = AGENT_SAMPLE_RATE // 50  # 20 ms
 FRAME_BYTES = FRAME_SAMPLES * 2
-FRAME_SECONDS = FRAME_SAMPLES / BRIDGE_SAMPLE_RATE
+FRAME_SECONDS = FRAME_SAMPLES / AGENT_SAMPLE_RATE
 SPEECH_RMS = 500  # PCM16 level that counts as speech
 END_OF_TURN_SECONDS = 0.6
-END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * BRIDGE_SAMPLE_RATE)
+END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * AGENT_SAMPLE_RATE)
 # Keep 100 ms before speech starts so the first syllable isn't clipped.
 PREROLL_FRAMES = 5
 

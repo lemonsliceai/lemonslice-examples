@@ -18,10 +18,14 @@ import websockets
 from websockets.exceptions import ConnectionClosed
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
+from lemonslice_bridge.audio import (
+    AGENT_SAMPLE_RATE,
+    BRIDGE_SAMPLE_RATE,
+    PCM16Resampler,
+)
 
 logger = logging.getLogger(__name__)
-LEAD_IN_BYTES = BRIDGE_SAMPLE_RATE * 2 // 5  # 200 ms
+LEAD_IN_BYTES = AGENT_SAMPLE_RATE * 2 // 5  # 200 ms
 VAPI_API_URL = "https://api.vapi.ai/call"
 
 # Used when VAPI_ASSISTANT_ID is unset: a transient assistant defined inline.
@@ -30,6 +34,8 @@ DEFAULT_ASSISTANT = {
     "model": {
         "provider": "openai",
         "model": "gpt-5.6-luna",
+        # Reasoning added about 0.4 s before each reply in testing.
+        "reasoningEffort": "none",
         "messages": [
             {
                 "role": "system",
@@ -37,7 +43,8 @@ DEFAULT_ASSISTANT = {
             }
         ],
     },
-    "voice": {"provider": "vapi", "voiceId": "Elliot"},
+    # Vapi's own voices are phone-band (nothing above 3.4 kHz); ElevenLabs Flash is full-band.
+    "voice": {"provider": "11labs", "voiceId": "sarah", "model": "eleven_flash_v2_5"},
     "transcriber": {"provider": "deepgram", "model": "nova-3", "language": "en"},
     # LiveKit end-of-turn detection and a shorter wait cut ~1 s from each reply.
     "startSpeakingPlan": {
@@ -53,6 +60,8 @@ class VapiAgent:
         self._socket: websockets.ClientConnection | None = None
         self._receive_task: asyncio.Task | None = None
         self._assistant_speaking = False
+        # Vapi's socket uses one rate both ways, so the 16 kHz mic is upsampled.
+        self._mic_upsampler = PCM16Resampler(BRIDGE_SAMPLE_RATE, AGENT_SAMPLE_RATE)
         # Vapi streams silence between turns, so only the last moments before an
         # assistant `started` event are kept, in case speech arrives just ahead of it.
         self._between_turns = bytearray()
@@ -64,7 +73,7 @@ class VapiAgent:
                 "audioFormat": {
                     "format": "pcm_s16le",
                     "container": "raw",
-                    "sampleRate": BRIDGE_SAMPLE_RATE,
+                    "sampleRate": AGENT_SAMPLE_RATE,
                 },
             },
         }
@@ -101,7 +110,7 @@ class VapiAgent:
         if self._socket is None:
             return
         with contextlib.suppress(Exception):
-            await self._socket.send(pcm16)
+            await self._socket.send(self._mic_upsampler.process(pcm16))
 
     async def send_user_message(self, text: str) -> None:
         if self._socket is None:

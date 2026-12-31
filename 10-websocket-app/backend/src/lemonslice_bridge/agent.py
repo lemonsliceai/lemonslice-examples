@@ -15,7 +15,7 @@ class AgentError(RuntimeError):
 @dataclass
 class AgentCallbacks:
     on_ready: Callable[[str], Awaitable[None]]
-    # 16 kHz mono PCM16 of the agent's speech.
+    # 24 kHz mono PCM16 of the agent's speech (AGENT_SAMPLE_RATE).
     on_audio: Callable[[bytes], Awaitable[None]]
     # The user talked over the agent: drop queued audio and cut the avatar off.
     on_interruption: Callable[[], Awaitable[None]]

@@ -16,7 +16,7 @@ import httpx
 import websockets
 from websockets.exceptions import ConnectionClosed
 
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE, pcm16_duration_ms
+from lemonslice_bridge.audio import AGENT_SAMPLE_RATE, pcm16_duration_ms
 from lemonslice_bridge.rooms import LiveKitRoom
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ async def create_session(room: LiveKitRoom) -> LemonSliceSession:
         },
         "agent_image_url": AGENT_IMAGE_URL,
         # Must match the sampleRate of the audio frames the bridge sends.
-        "audio_sample_rate": BRIDGE_SAMPLE_RATE,
+        "audio_sample_rate": AGENT_SAMPLE_RATE,
     }
 
     async with httpx.AsyncClient(timeout=90.0) as client:

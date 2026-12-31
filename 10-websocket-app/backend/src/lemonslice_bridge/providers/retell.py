@@ -25,7 +25,7 @@ from aiortc import (
 from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
+from lemonslice_bridge.audio import AGENT_SAMPLE_RATE, BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.providers.turns import SpeechTurns
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,7 @@ class RetellAgent:
         self._closed_reported = False
 
         self._resampler = av.AudioResampler(
-            format="s16", layout="mono", rate=BRIDGE_SAMPLE_RATE
+            format="s16", layout="mono", rate=AGENT_SAMPLE_RATE
         )
         self._turns = SpeechTurns(callbacks)
 

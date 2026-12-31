@@ -12,7 +12,7 @@ from enum import Enum
 import httpx
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError, VoiceAgent, create_agent
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
+from lemonslice_bridge.audio import AGENT_SAMPLE_RATE, BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.lemonslice import (
     LemonSliceSession,
     LemonSliceTunnel,
@@ -22,7 +22,7 @@ from lemonslice_bridge.lemonslice import (
 logger = logging.getLogger(__name__)
 
 # LemonSlice recommends 80-100 ms audio frames; platform chunks vary in size.
-FRAME_BYTES = BRIDGE_SAMPLE_RATE * 2 // 10
+FRAME_BYTES = AGENT_SAMPLE_RATE * 2 // 10
 
 
 class InterruptSource(str, Enum):
@@ -290,7 +290,7 @@ class AudioBridge:
             self._response_open = True
             self._pending_playbacks += 1
             self._emit({"type": "avatar_state", "speaking": True})
-        await tunnel.send_audio(frame, BRIDGE_SAMPLE_RATE)
+        await tunnel.send_audio(frame, AGENT_SAMPLE_RATE)
 
 
 __all__ = [

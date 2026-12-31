@@ -61,7 +61,7 @@ Every platform below was tested in December 2026 with a live avatar: a greeting,
 | --- | --- |
 | `ELEVENLABS_AGENT_ID` | The ID of an agent in [ElevenLabs Agents](https://elevenlabs.io/docs/agents-platform/overview). The bridge connects without a signed URL, so the agent must allow public (no-auth) access. |
 
-Code: [`providers/elevenlabs.py`](backend/src/lemonslice_bridge/providers/elevenlabs.py). It opens the Agents WebSocket and converts whatever output format the agent uses to 16 kHz PCM16. ElevenLabs delivers a response's audio faster than real time and follows it with an `agent_response` event, which the bridge uses as the end of the turn. When the user talks over the avatar, ElevenLabs sends an `interruption` event, and the bridge drops audio from the interrupted response and cuts the avatar off. Typed messages from the message box go to the agent as user text.
+Code: [`providers/elevenlabs.py`](backend/src/lemonslice_bridge/providers/elevenlabs.py). It opens the Agents WebSocket and converts whatever output format the agent uses to 24 kHz PCM16. ElevenLabs delivers a response's audio faster than real time and follows it with an `agent_response` event, which the bridge uses as the end of the turn. When the user talks over the avatar, ElevenLabs sends an `interruption` event, and the bridge drops audio from the interrupted response and cuts the avatar off. Typed messages from the message box go to the agent as user text.
 
 ### Vapi
 
@@ -72,7 +72,7 @@ Code: [`providers/elevenlabs.py`](backend/src/lemonslice_bridge/providers/eleven
 | `VAPI_API_KEY` | A private key from the Vapi dashboard |
 | `VAPI_ASSISTANT_ID` | Optional. Leave it empty to use the assistant defined in `providers/vapi.py` |
 
-Code: [`providers/vapi.py`](backend/src/lemonslice_bridge/providers/vapi.py). It creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) and streams raw 16 kHz PCM16 both ways. The same socket carries `speech-update` events, which mark when the assistant starts and stops talking, and `user-interrupted`, which cuts the avatar off. Typed messages go to the assistant as `add-message` on the same socket. Without `VAPI_ASSISTANT_ID`, the key must allow transient assistants. The built-in assistant uses Vapi's LiveKit end-of-turn detection with a 0.1 s wait, which answered about 1 s sooner than Vapi's defaults in testing; set the same `startSpeakingPlan` on your own assistant for the same effect.
+Code: [`providers/vapi.py`](backend/src/lemonslice_bridge/providers/vapi.py). It creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) and streams raw 24 kHz PCM16 both ways. The same socket carries `speech-update` events, which mark when the assistant starts and stops talking, and `user-interrupted`, which cuts the avatar off. Typed messages go to the assistant as `add-message` on the same socket. Without `VAPI_ASSISTANT_ID`, the key must allow transient assistants. The built-in assistant uses Vapi's LiveKit end-of-turn detection with a 0.1 s wait, which answered about 1 s sooner than Vapi's defaults in testing; set the same `startSpeakingPlan` on your own assistant for the same effect. It also turns reasoning off and uses an ElevenLabs Flash voice: Vapi's own voices are generated for phone audio and sound muffled on the avatar.
 
 ### Retell
 
@@ -102,7 +102,7 @@ Retell and Bland stream the agent's audio continuously in real time, with silenc
 
 ### Add another platform
 
-Write one more adapter in `providers/` that implements `VoiceAgent` from [`agent.py`](backend/src/lemonslice_bridge/agent.py) and add it to `create_agent`. An adapter hands the bridge three things: the agent's speech as 16 kHz PCM16, where each response ends, and when the user cut the agent off.
+Write one more adapter in `providers/` that implements `VoiceAgent` from [`agent.py`](backend/src/lemonslice_bridge/agent.py) and add it to `create_agent`. An adapter hands the bridge three things: the agent's speech as 24 kHz PCM16, where each response ends, and when the user cut the agent off.
 
 ## How the integration works
 
@@ -158,7 +158,7 @@ LemonSlice → client:
 ## How a turn flows through the bridge
 
 1. The browser captures the mic at the device's native rate, resamples it to 16 kHz mono PCM16 in an `AudioWorklet`, and pushes 50 ms chunks up the bridge WebSocket as binary frames.
-2. The bridge hands them to the voice platform's adapter, which forwards them to the agent and passes the agent's speech back as 16 kHz PCM16. The bridge re-frames it into 100 ms frames and sends each to LemonSlice as an `audio` command.
+2. The bridge hands them to the voice platform's adapter, which forwards them to the agent and passes the agent's speech back as 24 kHz PCM16, the highest rate LemonSlice accepts. The bridge re-frames it into 100 ms frames and sends each to LemonSlice as an `audio` command.
 3. When the adapter reports the end of a response, the bridge flushes any partial frame and queues `audio_end` behind the audio already in flight, committing the turn exactly once.
 4. LemonSlice publishes the avatar into LiveKit and replies with `playback_finished`.
 5. When the adapter reports an interruption, the bridge drops queued audio from the interrupted response and sends `interrupt`, but only while a response is still outstanding. The **Interrupt** button drives the same path manually.
