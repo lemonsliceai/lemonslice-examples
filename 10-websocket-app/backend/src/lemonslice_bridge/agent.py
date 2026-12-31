@@ -35,6 +35,15 @@ class VoiceAgent(Protocol):
     async def aclose(self) -> None: ...
 
 
+# Display name, and whether the platform accepts typed user messages.
+PROVIDERS = {
+    "elevenlabs": ("ElevenLabs", True),
+    "vapi": ("Vapi", True),
+    "retell": ("Retell", False),
+    "bland": ("Bland", False),
+}
+
+
 def agent_provider() -> str:
     return os.environ.get("AGENT_PROVIDER", "elevenlabs").strip().lower()
 

@@ -292,6 +292,11 @@ export default function AgentCallUI() {
                 micLevel={micLevel}
                 avatarSpeaking={avatarSpeaking}
                 message={message}
+                messageDisabledReason={
+                  session.text_input
+                    ? null
+                    : `Voice only: ${session.provider_name} doesn't take typed messages`
+                }
                 toast={toast}
                 onMessageChange={setMessage}
                 onSendMessage={handleSendMessage}

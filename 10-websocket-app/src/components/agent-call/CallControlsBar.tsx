@@ -10,6 +10,7 @@ export function CallControlsBar({
   micLevel,
   avatarSpeaking,
   message,
+  messageDisabledReason,
   onMessageChange,
   onSendMessage,
   onToggleMute,
@@ -20,6 +21,7 @@ export function CallControlsBar({
   micLevel: number;
   avatarSpeaking: boolean;
   message: string;
+  messageDisabledReason: string | null;
   onMessageChange: (value: string) => void;
   onSendMessage: () => void;
   onToggleMute: () => void;
@@ -57,7 +59,8 @@ export function CallControlsBar({
           value={message}
           onChange={onMessageChange}
           onSubmit={onSendMessage}
-          placeholder="Message"
+          placeholder={messageDisabledReason ?? "Message"}
+          disabled={messageDisabledReason !== null}
           maxLength={500}
         />
       </div>

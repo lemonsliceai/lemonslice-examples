@@ -17,7 +17,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
-from lemonslice_bridge.agent import AgentError, agent_provider
+from lemonslice_bridge.agent import PROVIDERS, AgentError, agent_provider
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.bridge import AudioBridge, InterruptSource
 from lemonslice_bridge.lemonslice import (
@@ -88,13 +88,17 @@ async def create_bridge_session() -> dict:
         room.name,
     )
 
+    provider = agent_provider()
+    name, text_input = PROVIDERS.get(provider, (provider, False))
     return {
         "bridge_id": bridge_id,
         "livekit_url": room.url,
         "livekit_token": room.viewer_token,
         "room": room.name,
         "sample_rate": BRIDGE_SAMPLE_RATE,
-        "provider": agent_provider(),
+        "provider": provider,
+        "provider_name": name,
+        "text_input": text_input,
     }
 
 

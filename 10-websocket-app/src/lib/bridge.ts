@@ -30,6 +30,9 @@ export type SessionInfo = {
   livekit_token: string;
   room: string;
   sample_rate: number;
+  provider: string;
+  provider_name: string;
+  text_input: boolean;
 };
 
 export type BridgeConnection = {

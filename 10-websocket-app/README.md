@@ -72,7 +72,7 @@ Code: [`providers/elevenlabs.py`](backend/src/lemonslice_bridge/providers/eleven
 | `VAPI_API_KEY` | A private key from the Vapi dashboard |
 | `VAPI_ASSISTANT_ID` | Optional. Leave it empty to use the assistant defined in `providers/vapi.py` |
 
-Code: [`providers/vapi.py`](backend/src/lemonslice_bridge/providers/vapi.py). It creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) and streams raw 16 kHz PCM16 both ways. The same socket carries `speech-update` events, which mark when the assistant starts and stops talking, and `user-interrupted`, which cuts the avatar off. Typed messages go through Vapi's live call control. Without `VAPI_ASSISTANT_ID`, the key must allow transient assistants.
+Code: [`providers/vapi.py`](backend/src/lemonslice_bridge/providers/vapi.py). It creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) and streams raw 16 kHz PCM16 both ways. The same socket carries `speech-update` events, which mark when the assistant starts and stops talking, and `user-interrupted`, which cuts the avatar off. Typed messages go to the assistant as `add-message` on the same socket. Without `VAPI_ASSISTANT_ID`, the key must allow transient assistants. The built-in assistant uses Vapi's LiveKit end-of-turn detection with a 0.1 s wait, which answered about 1 s sooner than Vapi's defaults in testing; set the same `startSpeakingPlan` on your own assistant for the same effect.
 
 ### Retell
 
@@ -83,7 +83,7 @@ Code: [`providers/vapi.py`](backend/src/lemonslice_bridge/providers/vapi.py). It
 | `RETELL_API_KEY` | An API key from the Retell dashboard |
 | `RETELL_AGENT_ID` | Any Retell voice agent |
 
-Code: [`providers/retell.py`](backend/src/lemonslice_bridge/providers/retell.py). It creates a [web call](https://docs.retellai.com/deploy/native-web-call) and joins it from the server over WebRTC with `aiortc`. Retell sends no turn events, so turns come from the agent's audio level (see [Platforms without turn events](#platforms-without-turn-events)). Audio only: the message box does nothing.
+Code: [`providers/retell.py`](backend/src/lemonslice_bridge/providers/retell.py). It creates a [web call](https://docs.retellai.com/deploy/native-web-call) and joins it from the server over WebRTC with `aiortc`. Retell sends no turn events, so turns come from the agent's audio level (see [Platforms without turn events](#platforms-without-turn-events)). Voice only: the message box is greyed out.
 
 ### Bland
 
@@ -94,7 +94,7 @@ Code: [`providers/retell.py`](backend/src/lemonslice_bridge/providers/retell.py)
 | `BLAND_API_KEY` | An API key from the Bland dashboard |
 | `BLAND_AGENT_ID` | A Bland web agent (`POST https://api.bland.ai/v1/agents`) |
 
-Code: [`providers/bland.py`](backend/src/lemonslice_bridge/providers/bland.py). It authorizes a web agent session and opens the stream socket that Bland's [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser, sending and receiving 48 kHz PCM16. That socket isn't documented as a public API, and Bland lists web agents under its legacy APIs. Turns come from the agent's audio level, as for Retell. Audio only: the message box does nothing. In testing, the user's interruption landed in a pause between sentences, so a mid-word interruption wasn't exercised.
+Code: [`providers/bland.py`](backend/src/lemonslice_bridge/providers/bland.py). It authorizes a web agent session and opens the stream socket that Bland's [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser, sending and receiving 48 kHz PCM16. That socket isn't documented as a public API, and Bland lists web agents under its legacy APIs. Turns come from the agent's audio level, as for Retell. Voice only: the message box is greyed out. In testing, the user's interruption landed in a pause between sentences, so a mid-word interruption wasn't exercised.
 
 ### Platforms without turn events
 

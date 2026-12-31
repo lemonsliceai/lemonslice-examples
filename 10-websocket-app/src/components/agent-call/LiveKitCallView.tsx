@@ -21,6 +21,8 @@ type CallViewProps = {
   micLevel: number;
   avatarSpeaking: boolean;
   message: string;
+  /** Set when the voice platform can't take typed messages. */
+  messageDisabledReason: string | null;
   toast: string;
   onMessageChange: (value: string) => void;
   onSendMessage: () => void;

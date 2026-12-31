@@ -21,6 +21,7 @@ from lemonslice_bridge.agent import AgentCallbacks, AgentError
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 
 logger = logging.getLogger(__name__)
+LEAD_IN_BYTES = BRIDGE_SAMPLE_RATE * 2 // 5  # 200 ms
 VAPI_API_URL = "https://api.vapi.ai/call"
 
 # Used when VAPI_ASSISTANT_ID is unset: a transient assistant defined inline.
@@ -38,9 +39,12 @@ DEFAULT_ASSISTANT = {
     },
     "voice": {"provider": "vapi", "voiceId": "Elliot"},
     "transcriber": {"provider": "deepgram", "model": "nova-3", "language": "en"},
+    # LiveKit end-of-turn detection and a shorter wait cut ~1 s from each reply.
+    "startSpeakingPlan": {
+        "waitSeconds": 0.1,
+        "smartEndpointingPlan": {"provider": "livekit"},
+    },
 }
-# Lets the bridge send typed messages through Vapi's live call control.
-MONITOR_PLAN = {"controlEnabled": True}
 
 
 class VapiAgent:
@@ -48,12 +52,10 @@ class VapiAgent:
         self._callbacks = callbacks
         self._socket: websockets.ClientConnection | None = None
         self._receive_task: asyncio.Task | None = None
-        self._control_url: str | None = None
         self._assistant_speaking = False
-        # Audio that arrives between assistant turns: either the head of the next
-        # turn (kept once its `started` event lands) or a stale tail (dropped
-        # once the user starts talking).
-        self._between_turns: list[bytes] = []
+        # Vapi streams silence between turns, so only the last moments before an
+        # assistant `started` event are kept, in case speech arrives just ahead of it.
+        self._between_turns = bytearray()
 
     async def connect(self) -> None:
         body: dict = {
@@ -68,9 +70,8 @@ class VapiAgent:
         }
         if assistant_id := os.environ.get("VAPI_ASSISTANT_ID"):
             body["assistantId"] = assistant_id
-            body["assistantOverrides"] = {"monitorPlan": MONITOR_PLAN}
         else:
-            body["assistant"] = {**DEFAULT_ASSISTANT, "monitorPlan": MONITOR_PLAN}
+            body["assistant"] = DEFAULT_ASSISTANT
 
         headers = {"Authorization": f"Bearer {os.environ['VAPI_API_KEY']}"}
         async with httpx.AsyncClient(timeout=20) as client:
@@ -80,7 +81,6 @@ class VapiAgent:
                 f"Vapi call creation failed ({response.status_code}): {response.text}"
             )
         call = response.json()
-        self._control_url = (call.get("monitor") or {}).get("controlUrl")
         socket_url = (call.get("transport") or {}).get("websocketCallUrl")
         if not socket_url:
             raise AgentError("Vapi did not return a websocketCallUrl")
@@ -104,20 +104,17 @@ class VapiAgent:
             await self._socket.send(pcm16)
 
     async def send_user_message(self, text: str) -> None:
-        if not self._control_url:
-            logger.info("No controlUrl on the call; dropping the typed message")
-            return
+        if self._socket is None:
+            raise AgentError("The Vapi call is not connected")
         message = {
             "type": "add-message",
             "message": {"role": "user", "content": text},
             "triggerResponseEnabled": True,
         }
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(self._control_url, json=message)
-        if response.status_code >= 400:
-            logger.warning(
-                "Vapi control call failed (%s): %s", response.status_code, response.text
-            )
+        try:
+            await self._socket.send(json.dumps(message))
+        except ConnectionClosed as exc:
+            raise AgentError(f"The Vapi call socket closed: {exc}") from exc
 
     async def handle_browser_command(self, command: dict) -> None:
         pass
@@ -159,7 +156,8 @@ class VapiAgent:
         if self._assistant_speaking:
             await self._callbacks.on_audio(pcm16)
         else:
-            self._between_turns.append(pcm16)
+            self._between_turns += pcm16
+            del self._between_turns[:-LEAD_IN_BYTES]
 
     async def _on_event(self, event: dict) -> None:
         kind = event.get("type")
@@ -170,8 +168,8 @@ class VapiAgent:
                 self._between_turns.clear()
             elif role == "assistant" and status == "started":
                 self._assistant_speaking = True
-                for chunk in self._between_turns:
-                    await self._callbacks.on_audio(chunk)
+                if self._between_turns:
+                    await self._callbacks.on_audio(bytes(self._between_turns))
                 self._between_turns.clear()
             elif (
                 role == "assistant" and status == "stopped" and self._assistant_speaking
