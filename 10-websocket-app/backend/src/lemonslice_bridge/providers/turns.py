@@ -21,6 +21,8 @@ SPEECH_RMS = 500  # PCM16 level that counts as speech
 # Bland pauses up to ~0.7 s between sentences; a shorter wait splits one reply in two.
 END_OF_TURN_SECONDS = 1.0
 END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * AGENT_SAMPLE_RATE)
+# A mic pause this long starts a new user utterance.
+USER_PAUSE_SECONDS = 0.5
 # Keep 100 ms before speech starts so the first syllable isn't clipped.
 PREROLL_FRAMES = 5
 
@@ -53,7 +55,7 @@ class SpeechTurns:
         now = time.monotonic()
         if (
             self._user_speech_started is None
-            or now - self._last_user_speech > END_OF_TURN_SECONDS
+            or now - self._last_user_speech > USER_PAUSE_SECONDS
         ):
             self._user_speech_started = now
         self._last_user_speech = now
