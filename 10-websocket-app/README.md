@@ -55,7 +55,7 @@ Every platform below was tested in December 2026 with a live avatar: a greeting,
 
 How fast the avatar answers depends mostly on the agent's settings on each platform, not on this bridge, which forwards audio as soon as it arrives. For the fastest replies:
 
-- **ElevenLabs**: a Flash voice and `pcm_24000` output. Turn eagerness and the LLM matter too; a test agent with a long prompt and knowledge base took about 2 s per reply.
+- **ElevenLabs**: a short prompt with no knowledge base, an ElevenLabs-hosted LLM (`qwen36-35b-a3b`) with reasoning off, a Flash voice, `pcm_24000` output, turn eagerness "eager" and speculative turn on. In testing this answered in about 0.7 s; an agent with a long prompt and knowledge base took about 2 s.
 - **Vapi**: a fast LLM (the built-in assistant uses Groq), an ElevenLabs Flash voice rather than Vapi's own phone-band voices, and the `startSpeakingPlan` described below.
 - **Retell**: Retell's own `tell-1` LLM and a Cartesia voice. In testing, tell-1 started replying in about 40 ms; a Gemini Flash-Lite model took about 500 ms.
 - **Bland**: the `turbo` model.
