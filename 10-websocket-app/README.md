@@ -58,7 +58,7 @@ How fast the avatar answers depends mostly on the agent's settings on each platf
 - **ElevenLabs**: a short prompt with no knowledge base, an ElevenLabs-hosted LLM (`qwen36-35b-a3b`) with reasoning off, a Flash voice, `pcm_24000` output, turn eagerness "eager" and speculative turn on. In testing this answered in about 0.7 s; an agent with a long prompt and knowledge base took about 2 s.
 - **Vapi**: a fast LLM (the built-in assistant uses Groq), an ElevenLabs Flash voice rather than Vapi's own phone-band voices, and the `startSpeakingPlan` described below.
 - **Retell**: Retell's own `tell-1` LLM and a Cartesia voice. In testing, tell-1 started replying in about 40 ms; a Gemini Flash-Lite model took about 500 ms.
-- **Bland**: the `turbo` model.
+- **Bland**: the `turbo` model and a voice from Bland's newest voice set (`BTTS_V3` in `GET /v1/voices`, such as Allie). The default and older voices are phone-quality, with nothing above about 4 kHz, and sound muffled through the avatar.
 
 ### ElevenLabs Agents
 
