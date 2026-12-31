@@ -32,10 +32,9 @@ VAPI_API_URL = "https://api.vapi.ai/call"
 DEFAULT_ASSISTANT = {
     "firstMessage": "Hi! I'm a Vapi assistant with a LemonSlice face. What would you like to talk about?",
     "model": {
-        "provider": "openai",
-        "model": "gpt-5.6-luna",
-        # Reasoning added about 0.4 s before each reply in testing.
-        "reasoningEffort": "none",
+        # Groq-hosted Llama answered ~0.4 s sooner than OpenAI models in testing.
+        "provider": "groq",
+        "model": "llama-3.3-70b-versatile",
         "messages": [
             {
                 "role": "system",
