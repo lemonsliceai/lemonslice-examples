@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
@@ -192,7 +193,7 @@ async def bridge_socket(websocket: WebSocket, bridge_id: str) -> None:
             events.emit({"type": "error", "message": message})
             close_code = 1011
             return
-        except (AgentError, LemonSliceError) as exc:
+        except (AgentError, LemonSliceError, httpx.HTTPError) as exc:
             logger.warning("Session %s failed to start: %s", bridge_id, exc)
             events.emit({"type": "error", "message": str(exc)})
             close_code = 1011

@@ -9,6 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
+import httpx
+
 from lemonslice_bridge.agent import AgentCallbacks, AgentError, VoiceAgent, create_agent
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.lemonslice import (
@@ -61,6 +63,8 @@ class AudioBridge:
         self._tunnel: LemonSliceTunnel | None = None
 
         self._epoch = 0
+        self._agent_responding = False
+        self._discard_until_response_end = False
         self._response_open = False
         self._pending_playbacks = 0
         self._frame_buffer = bytearray()
@@ -125,8 +129,14 @@ class AudioBridge:
             logger.warning("Dropping microphone audio: the agent socket is unavailable")
 
     async def send_user_message(self, text: str) -> None:
-        if self._agent is not None:
+        if self._agent is None:
+            return
+        try:
             await self._agent.send_user_message(text)
+        except (AgentError, httpx.HTTPError) as exc:
+            # Not retried: a timed-out request may still have reached the agent.
+            logger.warning("Typed message failed: %s", exc)
+            self._emit({"type": "error", "message": f"Message not delivered: {exc}"})
 
     async def handle_browser_command(self, command: dict) -> None:
         if self._agent is not None:
@@ -139,9 +149,16 @@ class AudioBridge:
         self._emit({"type": "conversation_ready", "conversation_id": conversation_id})
 
     async def _on_agent_audio(self, pcm16: bytes) -> None:
+        self._agent_responding = True
+        if self._discard_until_response_end:
+            return
         self._queue.put_nowait(_AudioItem(pcm16=pcm16, epoch=self._epoch))
 
     async def _on_agent_response(self, text: str) -> None:
+        self._agent_responding = False
+        if self._discard_until_response_end:
+            self._discard_until_response_end = False
+            return
         # Everything queued ahead of this marker is the finished response's audio.
         self._queue.put_nowait(_EndOfResponseItem(epoch=self._epoch))
         if text:
@@ -152,6 +169,8 @@ class AudioBridge:
             self._emit({"type": "user_transcript", "text": text})
 
     async def _on_agent_interruption(self) -> None:
+        self._agent_responding = False
+        self._discard_until_response_end = False
         await self._interrupt(InterruptSource.AGENT)
 
     async def _on_agent_closed(self, reason: str) -> None:
@@ -191,6 +210,10 @@ class AudioBridge:
 
     async def _interrupt(self, source: InterruptSource, *, event_id: int | None = None) -> None:
         self._epoch += 1
+        if source is InterruptSource.USER and self._agent_responding:
+            # The agent wasn't told to stop, so the rest of this response
+            # would otherwise open a new avatar turn.
+            self._discard_until_response_end = True
         dropped = self._drain_queue()
 
         async with self._send_lock:

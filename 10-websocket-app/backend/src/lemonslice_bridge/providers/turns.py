@@ -13,9 +13,11 @@ import time
 from lemonslice_bridge.agent import AgentCallbacks
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 
-FRAME_BYTES = BRIDGE_SAMPLE_RATE // 50 * 2  # 20 ms
+FRAME_SAMPLES = BRIDGE_SAMPLE_RATE // 50  # 20 ms
+FRAME_BYTES = FRAME_SAMPLES * 2
 SPEECH_RMS = 500  # PCM16 level that counts as speech
 END_OF_TURN_SECONDS = 0.6
+END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * BRIDGE_SAMPLE_RATE)
 # Keep 100 ms before speech starts so the first syllable isn't clipped.
 PREROLL_FRAMES = 5
 
@@ -34,6 +36,8 @@ class SpeechTurns:
         self._preroll: list[bytes] = []
         self._agent_speaking = False
         self._last_agent_speech = 0.0
+        # Samples, not wall time: a buffered burst must end turns where a paced stream does.
+        self._quiet_samples = 0
         self._user_speech_started: float | None = None
         self._last_user_speech = 0.0
 
@@ -65,6 +69,7 @@ class SpeechTurns:
                 return
             self._agent_speaking = True
             self._last_agent_speech = now
+            self._quiet_samples = 0
             for chunk in self._preroll:
                 await self._callbacks.on_audio(chunk)
             self._preroll = []
@@ -73,8 +78,10 @@ class SpeechTurns:
         await self._callbacks.on_audio(frame)
         if loud:
             self._last_agent_speech = now
+            self._quiet_samples = 0
             return
-        if now - self._last_agent_speech < END_OF_TURN_SECONDS:
+        self._quiet_samples += FRAME_SAMPLES
+        if self._quiet_samples < END_OF_TURN_SAMPLES:
             return
 
         self._agent_speaking = False
