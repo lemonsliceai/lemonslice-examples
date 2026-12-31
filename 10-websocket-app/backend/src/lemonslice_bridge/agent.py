@@ -44,6 +44,10 @@ PROVIDERS = {
 }
 
 
+# Platforms that stream the agent's voice at real time rather than ahead of it.
+REAL_TIME_PROVIDERS = {"vapi", "retell", "bland"}
+
+
 def agent_provider() -> str:
     return os.environ.get("AGENT_PROVIDER", "elevenlabs").strip().lower()
 

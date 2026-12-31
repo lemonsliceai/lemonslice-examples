@@ -53,7 +53,7 @@ Open [http://localhost:3000](http://localhost:3000) and click **Start call**. Or
 
 Every platform below was tested in December 2026 with a live avatar: a greeting, a spoken question, and the user talking over the answer.
 
-How fast the avatar answers depends mostly on the agent's settings on each platform, not on this bridge, which forwards audio as soon as it arrives. For the fastest replies:
+How fast the avatar answers depends mostly on the agent's settings on each platform, not on this bridge, which forwards audio as soon as it arrives. Vapi, Retell and Bland stream their audio at exactly real time, so for those the bridge asks LemonSlice to hold 200 ms back (`audio_buffer_size: 0.2` on the session); without it, network jitter makes the avatar stutter. For the fastest replies:
 
 - **ElevenLabs**: a short prompt with no knowledge base, an ElevenLabs-hosted LLM (`qwen36-35b-a3b`) with reasoning off, a Flash voice, `pcm_24000` output, turn eagerness "eager" and speculative turn on. In testing this answered in about 0.7 s; an agent with a long prompt and knowledge base took about 2 s.
 - **Vapi**: a fast LLM (the built-in assistant uses Groq), an ElevenLabs Flash voice rather than Vapi's own phone-band voices, and the `startSpeakingPlan` described below.

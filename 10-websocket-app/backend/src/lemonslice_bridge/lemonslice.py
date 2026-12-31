@@ -16,6 +16,7 @@ import httpx
 import websockets
 from websockets.exceptions import ConnectionClosed
 
+from lemonslice_bridge.agent import REAL_TIME_PROVIDERS, agent_provider
 from lemonslice_bridge.audio import AGENT_SAMPLE_RATE, pcm16_duration_ms
 from lemonslice_bridge.rooms import LiveKitRoom
 
@@ -49,6 +50,10 @@ async def create_session(room: LiveKitRoom) -> LemonSliceSession:
         # Must match the sampleRate of the audio frames the bridge sends.
         "audio_sample_rate": AGENT_SAMPLE_RATE,
     }
+    if agent_provider() in REAL_TIME_PROVIDERS:
+        # These platforms stream at exactly real time, so the avatar holds
+        # 200 ms back to ride out network jitter instead of stuttering.
+        payload["audio_buffer_size"] = 0.2
 
     async with httpx.AsyncClient(timeout=90.0) as client:
         try:
