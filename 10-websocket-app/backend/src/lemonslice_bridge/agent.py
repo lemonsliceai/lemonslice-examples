@@ -42,19 +42,19 @@ def agent_provider() -> str:
 def create_agent(callbacks: AgentCallbacks) -> VoiceAgent:
     provider = agent_provider()
     if provider == "elevenlabs":
-        from lemonslice_bridge.elevenlabs import ElevenLabsAgent
+        from lemonslice_bridge.providers.elevenlabs import ElevenLabsAgent
 
         return ElevenLabsAgent(callbacks)
     if provider == "vapi":
-        from lemonslice_bridge.vapi import VapiAgent
+        from lemonslice_bridge.providers.vapi import VapiAgent
 
         return VapiAgent(callbacks)
     if provider == "retell":
-        from lemonslice_bridge.retell import RetellAgent
+        from lemonslice_bridge.providers.retell import RetellAgent
 
         return RetellAgent(callbacks)
     if provider == "bland":
-        from lemonslice_bridge.bland import BlandAgent
+        from lemonslice_bridge.providers.bland import BlandAgent
 
         return BlandAgent(callbacks)
     raise AgentError(f"Unknown AGENT_PROVIDER {provider!r}")

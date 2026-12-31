@@ -20,7 +20,7 @@ from websockets.exceptions import ConnectionClosed
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE, PCM16Resampler
-from lemonslice_bridge.turns import SpeechTurns
+from lemonslice_bridge.providers.turns import SpeechTurns
 
 logger = logging.getLogger(__name__)
 BLAND_API_URL = "https://api.bland.ai"

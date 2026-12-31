@@ -26,7 +26,7 @@ from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
 
 from lemonslice_bridge.agent import AgentCallbacks, AgentError
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
-from lemonslice_bridge.turns import SpeechTurns
+from lemonslice_bridge.providers.turns import SpeechTurns
 
 logger = logging.getLogger(__name__)
 RETELL_API_URL = "https://api.retellai.com"

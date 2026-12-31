@@ -4,7 +4,7 @@
  * 1. `POST /api/session` creates the LemonSlice session and the LiveKit room, and
  *    returns a subscribe-only viewer token.
  * 2. `WS /api/bridge/:id` claims that session: the bridge opens the LemonSlice
- *    tunnel and the ElevenLabs conversation, then carries microphone PCM16 up and
+ *    tunnel and the voice agent call, then carries microphone PCM16 up and
  *    conversation events down. Closing it ends the LemonSlice session.
  * 3. LiveKit is subscribe-only — the avatar is the only thing published.
  */

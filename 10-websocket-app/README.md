@@ -1,4 +1,4 @@
-# websocket-app
+# websocket-app: voice agent platforms + a LemonSlice avatar
 
 Build with the **LemonSlice WebSocket integration**: drive a LemonSlice avatar from your own audio stack by streaming PCM16 over a WebSocket, while the avatar's video comes back over LiveKit. This example wires a hosted voice agent to that WebSocket through a small FastAPI bridge: an [ElevenLabs agent](https://elevenlabs.io/docs/agents-platform/overview) by default, or a [Vapi](https://vapi.ai), [Retell](https://www.retellai.com) or [Bland](https://www.bland.ai) agent (see [Voice platforms](#voice-platforms)). The bridge is the reusable part — swap in any speech source that produces audio.
 
@@ -41,7 +41,7 @@ LemonSlice → client:
 
 - **Always send `audio_end` at the end of a turn.** A turn is `audio → audio → … → audio_end`. Audio renders as it streams; `audio_end` tells LemonSlice the response is complete, and without it trailing audio from the end of the response can be dropped.
 - **Only send `interrupt` while a response is playing.** After LemonSlice reports `playback_finished`, the response is done and an `interrupt` does nothing. Never send audio from the interrupted response after the `interrupt`: it would start a new turn.
-- **Always terminate.** If the tunnel never opened or is already gone, `POST` `{ "event": "terminate" }` to the session's `control_url` instead ([control API](https://lemonslice.com/docs/api-reference/control-session)). This bridge terminates when the browser hangs up, when the ElevenLabs conversation ends, and when a created session is never claimed.
+- **Always terminate.** If the tunnel never opened or is already gone, `POST` `{ "event": "terminate" }` to the session's `control_url` instead ([control API](https://lemonslice.com/docs/api-reference/control-session)). This bridge terminates when the browser hangs up, when the agent's call ends, and when a created session is never claimed.
 
 ## Layout
 
@@ -52,7 +52,8 @@ LemonSlice → client:
 | `backend/` | FastAPI bridge (`uv` project, package `lemonslice_bridge`) |
 | `backend/src/lemonslice_bridge/lemonslice.py` | Session creation + the tunnel WebSocket client |
 | `backend/src/lemonslice_bridge/bridge.py` | Turn commits, interrupt gating, stale-audio dropping |
-| `backend/src/lemonslice_bridge/elevenlabs.py` | ElevenLabs agent WebSocket client |
+| `backend/src/lemonslice_bridge/agent.py` | The adapter interface every voice platform implements, and `AGENT_PROVIDER` |
+| `backend/src/lemonslice_bridge/providers/` | One adapter per voice platform (see [Voice platforms](#voice-platforms)) |
 | `backend/src/lemonslice_bridge/audio.py` | PCM16 / mu-law / resampling |
 | `backend/src/lemonslice_bridge/rooms.py` | LiveKit tokens (publish for LemonSlice, subscribe for the browser) |
 
@@ -69,11 +70,10 @@ cd backend && uv sync && cd ..
 | Variable | Required | Purpose |
 | --- | --- | --- |
 | `LEMONSLICE_API_KEY` | yes | [Developer portal](https://lemonslice.com/developers) |
-| `ELEVENLABS_AGENT_ID` | for ElevenLabs | The public agent to converse with |
 | `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | yes | Avatar A/V egress |
 | `AGENT_PROVIDER` | no | `elevenlabs` (default), `vapi`, `retell` or `bland` |
 
-Each voice platform needs its own variables; see [Voice platforms](#voice-platforms).
+Then add the variables for your voice platform from the section below.
 
 Change `AGENT_IMAGE_URL` in `backend/src/lemonslice_bridge/lemonslice.py` to use your own avatar portrait.
 
@@ -87,29 +87,54 @@ Open [http://localhost:3000](http://localhost:3000) and click **Start call**. Or
 
 ## Voice platforms
 
-Set `AGENT_PROVIDER` to pick which hosted agent the bridge talks to. Each adapter lives in `backend/src/lemonslice_bridge/` and gives the bridge the same three things: the agent's speech as 16 kHz PCM16, where each response ends, and when the user cut the agent off.
+Each adapter in `providers/` hands the bridge the same three things: the agent's speech as 16 kHz PCM16, where each response ends, and when the user cut the agent off. To add a platform, write one more adapter that implements `VoiceAgent` in `agent.py` and add it to `create_agent`.
 
-| `AGENT_PROVIDER` | Variables | How the bridge reaches the agent | Turn end and interruption |
-| --- | --- | --- | --- |
-| `elevenlabs` | `ELEVENLABS_AGENT_ID` | Agents WebSocket (`elevenlabs.py`) | `agent_response` and `interruption` events |
-| `vapi` | `VAPI_API_KEY`, optional `VAPI_ASSISTANT_ID` | Creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) (`vapi.py`) | `speech-update` and `user-interrupted` events on the same socket |
-| `retell` | `RETELL_API_KEY`, `RETELL_AGENT_ID` | Creates a [web call](https://docs.retellai.com/deploy/native-web-call) and joins it over WebRTC with `aiortc` (`retell.py`) | From the agent's audio level (`turns.py`) |
-| `bland` | `BLAND_API_KEY`, `BLAND_AGENT_ID` (a web agent) | Authorizes a web agent session and opens the stream socket Bland's web SDK uses (`bland.py`) | From the agent's audio level (`turns.py`) |
+Every platform below was tested in December 2026 with a live avatar: a greeting, a spoken question, and the user talking over the answer.
 
-Notes:
+### ElevenLabs (`AGENT_PROVIDER=elevenlabs`)
 
-- **Vapi.** Without `VAPI_ASSISTANT_ID` the bridge creates a transient assistant defined in `vapi.py`, so the API key needs transient assistants allowed. Typed messages go through Vapi's live call control.
-- **Retell and Bland** send the agent's audio as a continuous real-time stream with no turn events. `turns.py` ends a response after 0.6 s of silence, and treats it as an interruption if the user was already talking when the agent went quiet. Both take audio only, so the message box does nothing.
-- **Bland's** stream socket is the one its [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser; it is not documented as a public API, and web agents are listed under Bland's legacy APIs.
+| Variable | Value |
+| --- | --- |
+| `ELEVENLABS_AGENT_ID` | A public (no-auth) agent from [ElevenLabs Agents](https://elevenlabs.io/docs/agents-platform/overview) |
+
+`providers/elevenlabs.py` opens the Agents WebSocket. The `agent_response` event marks the end of each response and the `interruption` event cuts the avatar off. Typed messages work.
+
+### Vapi (`AGENT_PROVIDER=vapi`)
+
+| Variable | Value |
+| --- | --- |
+| `VAPI_API_KEY` | A private key from the Vapi dashboard |
+| `VAPI_ASSISTANT_ID` | Optional. Leave it empty to use the assistant defined in `providers/vapi.py` |
+
+`providers/vapi.py` creates the call with Vapi's [WebSocket transport](https://docs.vapi.ai/calls/websocket-transport) and streams raw 16 kHz PCM16 both ways. The same socket carries `speech-update` events, which mark when the assistant starts and stops talking, and `user-interrupted`, which cuts the avatar off. Typed messages go through Vapi's live call control. Without `VAPI_ASSISTANT_ID`, the key must allow transient assistants.
+
+### Retell (`AGENT_PROVIDER=retell`)
+
+| Variable | Value |
+| --- | --- |
+| `RETELL_API_KEY` | An API key from the Retell dashboard |
+| `RETELL_AGENT_ID` | Any Retell voice agent |
+
+`providers/retell.py` creates a [web call](https://docs.retellai.com/deploy/native-web-call) and joins it from the server over WebRTC with `aiortc`. Retell sends no turn events, so turns come from the agent's audio level (see [Platforms without turn events](#platforms-without-turn-events)). Audio only: the message box does nothing.
+
+### Bland (`AGENT_PROVIDER=bland`)
+
+| Variable | Value |
+| --- | --- |
+| `BLAND_API_KEY` | An API key from the Bland dashboard |
+| `BLAND_AGENT_ID` | A Bland web agent (`POST https://api.bland.ai/v1/agents`) |
+
+`providers/bland.py` authorizes a web agent session and opens the stream socket that Bland's [Web Agent SDK](https://docs.bland.ai/sdks/web-agent-sdk) opens from a browser, sending and receiving 48 kHz PCM16. That socket isn't documented as a public API, and Bland lists web agents under its legacy APIs. Turns come from the agent's audio level, as for Retell. Audio only: the message box does nothing. In testing, the user's interruption landed in a pause between sentences, so a mid-word interruption wasn't exercised.
+
+### Platforms without turn events
+
+Retell and Bland stream the agent's audio continuously in real time, with silence between turns. `providers/turns.py` starts a response when the level rises above speech and ends it after 0.6 s of silence. If the user was already talking when the agent went quiet, it treats the response as interrupted and sends `interrupt` instead of `audio_end`.
 
 ## How a turn flows through the bridge
 
-Steps 2, 3 and 5 describe ElevenLabs; the other platforms are covered in the table above.
-
-
 1. The browser captures the mic at the device's native rate, resamples it to 16 kHz mono PCM16 in an `AudioWorklet`, and pushes 50 ms chunks up the bridge WebSocket as binary frames.
-2. The bridge forwards them to ElevenLabs, which streams back `audio` events. The bridge normalises them to 16 kHz PCM16, re-frames them into 100 ms frames and sends each to LemonSlice as an `audio` command.
-3. ElevenLabs delivers a response's audio faster than realtime and follows it with an `agent_response` event carrying the full text. That event is the end-of-response marker: the bridge flushes any partial frame and queues `audio_end` behind the audio already in flight, committing the turn exactly once.
+2. The bridge hands them to the voice platform's adapter, which forwards them to the agent and passes the agent's speech back as 16 kHz PCM16. The bridge re-frames it into 100 ms frames and sends each to LemonSlice as an `audio` command.
+3. When the adapter reports the end of a response, the bridge flushes any partial frame and queues `audio_end` behind the audio already in flight, committing the turn exactly once.
 4. LemonSlice publishes the avatar into LiveKit and replies with `playback_finished`.
-5. When the user talks over the avatar, ElevenLabs emits an interruption; the bridge drops queued audio (and any later audio whose `event_id` is at or below the interruption's) and sends `interrupt` — but only while a response is still outstanding. The **Interrupt** button drives the same path manually.
-6. When the call ends from either side (hang up, the agent ending the conversation, or LemonSlice closing the tunnel), the bridge sends `terminate` and the browser shows why the call ended.
+5. When the adapter reports an interruption, the bridge drops queued audio from the interrupted response and sends `interrupt`, but only while a response is still outstanding. The **Interrupt** button drives the same path manually.
+6. When the call ends from either side (hang up, the agent ending the call, or LemonSlice closing the tunnel), the bridge sends `terminate` and the browser shows why the call ended.
