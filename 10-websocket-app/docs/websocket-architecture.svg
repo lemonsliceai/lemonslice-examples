@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="8 24 936 392" width="936" height="392" role="img" aria-labelledby="diagram-title diagram-desc" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
   <title id="diagram-title">LemonSlice WebSocket integration architecture</title>
-  <desc id="diagram-desc">The browser captures microphone audio as 16 kHz PCM16 and sends it to a FastAPI bridge. The bridge forwards it to an ElevenLabs agent, then streams the agent's audio to LemonSlice over a WebSocket as audio, audio_end and interrupt commands, receiving playback_finished back. LemonSlice renders the avatar and publishes its audio and video into your LiveKit room, which the browser joins as a subscribe-only viewer. The bridge also pushes JSON events to the call UI.</desc>
+  <desc id="diagram-desc">The browser captures microphone audio as 16 kHz PCM16 and sends it to a FastAPI bridge. The bridge forwards it to a hosted voice agent (ElevenLabs, Vapi, Retell or Bland), then streams the agent's audio to LemonSlice over a WebSocket as audio, audio_end and interrupt commands, receiving playback_finished back. LemonSlice renders the avatar and publishes its audio and video into your LiveKit room, which the browser joins as a subscribe-only viewer. The bridge also pushes JSON events to the call UI.</desc>
 
   <rect x="0" y="0" width="960" height="430" fill="#ffffff" />
 
@@ -32,7 +32,7 @@
     <text x="112" y="113">Mic capture</text>
     <text x="112" y="227">Call UI</text>
     <text x="112" y="349">LiveKit viewer</text>
-    <text x="455" y="113">ElevenLabs agent (WS)</text>
+    <text x="455" y="113">Voice agent platform</text>
     <text x="455" y="223">LemonSlice tunnel (WS)</text>
     <text x="833" y="213">LemonSlice</text>
     <text x="833" y="349">LiveKit room</text>
@@ -42,7 +42,7 @@
     <text x="112" y="131">AudioWorklet</text>
     <text x="112" y="245">transcripts &#183; state</text>
     <text x="112" y="367">subscribe-only</text>
-    <text x="455" y="131">STT &#183; LLM &#183; TTS</text>
+    <text x="455" y="131">ElevenLabs &#183; Vapi &#183; Retell &#183; Bland</text>
     <text x="455" y="241">one client per session</text>
     <text x="833" y="232">renders the avatar and</text>
     <text x="833" y="247">publishes it to your room</text>

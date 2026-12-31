@@ -13,12 +13,13 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 
+from lemonslice_bridge.agent import PROVIDERS, AgentError, agent_provider
 from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.bridge import AudioBridge, InterruptSource
-from lemonslice_bridge.elevenlabs import ElevenLabsError
 from lemonslice_bridge.lemonslice import (
     LemonSliceError,
     LemonSliceSession,
@@ -60,7 +61,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     await asyncio.gather(*(_release(bridge_id, "unclaimed at shutdown") for bridge_id in pending))
 
 
-app = FastAPI(title="ElevenLabs x LemonSlice avatar bridge", lifespan=lifespan)
+app = FastAPI(title="Voice agent x LemonSlice avatar bridge", lifespan=lifespan)
 
 
 @app.post("/api/session")
@@ -87,12 +88,17 @@ async def create_bridge_session() -> dict:
         room.name,
     )
 
+    provider = agent_provider()
+    name, text_input = PROVIDERS.get(provider, (provider, False))
     return {
         "bridge_id": bridge_id,
         "livekit_url": room.url,
         "livekit_token": room.viewer_token,
         "room": room.name,
         "sample_rate": BRIDGE_SAMPLE_RATE,
+        "provider": provider,
+        "provider_name": name,
+        "text_input": text_input,
     }
 
 
@@ -191,7 +197,7 @@ async def bridge_socket(websocket: WebSocket, bridge_id: str) -> None:
             events.emit({"type": "error", "message": message})
             close_code = 1011
             return
-        except (ElevenLabsError, LemonSliceError) as exc:
+        except (AgentError, LemonSliceError, httpx.HTTPError) as exc:
             logger.warning("Session %s failed to start: %s", bridge_id, exc)
             events.emit({"type": "error", "message": str(exc)})
             close_code = 1011
@@ -208,7 +214,7 @@ async def bridge_socket(websocket: WebSocket, bridge_id: str) -> None:
 
 
 async def _run_until_closed(websocket: WebSocket, bridge: AudioBridge, bridge_id: str) -> None:
-    """Runs until the browser disconnects or ElevenLabs or LemonSlice ends the call."""
+    """Runs until the browser disconnects or the agent or LemonSlice ends the call."""
     receive = asyncio.create_task(_receive_loop(websocket, bridge))
     ended = asyncio.create_task(bridge.wait_ended())
     try:
@@ -262,7 +268,7 @@ async def _handle_command(command: dict, bridge: AudioBridge) -> None:
         if text:
             await bridge.send_user_message(text)
     else:
-        logger.debug("Unhandled browser command: %s", kind)
+        await bridge.handle_browser_command(command)
 
 
 async def _send(websocket: WebSocket, event: dict) -> None:

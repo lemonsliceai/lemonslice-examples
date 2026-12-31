@@ -1,4 +1,4 @@
-"""Pipes audio between the browser, ElevenLabs and LemonSlice."""
+"""Pipes audio between the browser, a voice agent platform and LemonSlice."""
 
 from __future__ import annotations
 
@@ -9,13 +9,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from lemonslice_bridge.audio import BRIDGE_SAMPLE_RATE
-from lemonslice_bridge.elevenlabs import (
-    AgentAudioChunk,
-    ElevenLabsAgent,
-    ElevenLabsCallbacks,
-    ElevenLabsError,
-)
+import httpx
+
+from lemonslice_bridge.agent import AgentCallbacks, AgentError, VoiceAgent, create_agent
+from lemonslice_bridge.audio import AGENT_SAMPLE_RATE, BRIDGE_SAMPLE_RATE
 from lemonslice_bridge.lemonslice import (
     LemonSliceSession,
     LemonSliceTunnel,
@@ -24,8 +21,8 @@ from lemonslice_bridge.lemonslice import (
 
 logger = logging.getLogger(__name__)
 
-# LemonSlice recommends 80-100 ms audio frames; ElevenLabs chunks vary in size.
-FRAME_BYTES = BRIDGE_SAMPLE_RATE * 2 // 10
+# LemonSlice recommends 80-100 ms audio frames; platform chunks vary in size.
+FRAME_BYTES = AGENT_SAMPLE_RATE * 2 // 10
 
 
 class InterruptSource(str, Enum):
@@ -48,7 +45,7 @@ Emit = Callable[[dict], None]
 
 
 class AudioBridge:
-    """Owns one ElevenLabs conversation and one LemonSlice tunnel."""
+    """Owns one voice agent conversation and one LemonSlice tunnel."""
 
     def __init__(self, session: LemonSliceSession, emit: Emit) -> None:
         self._session = session
@@ -62,10 +59,12 @@ class AudioBridge:
         self._send_lock = asyncio.Lock()
         self._ended = asyncio.Event()
 
-        self._agent: ElevenLabsAgent | None = None
+        self._agent: VoiceAgent | None = None
         self._tunnel: LemonSliceTunnel | None = None
 
         self._epoch = 0
+        self._agent_responding = False
+        self._discard_until_response_end = False
         self._response_open = False
         self._pending_playbacks = 0
         self._frame_buffer = bytearray()
@@ -81,14 +80,15 @@ class AudioBridge:
         self._tunnel = tunnel
         self._emit({"type": "tunnel_connected"})
 
-        self._agent = ElevenLabsAgent(
-            ElevenLabsCallbacks(
+        self._agent = create_agent(
+            AgentCallbacks(
                 on_ready=self._on_agent_ready,
                 on_audio=self._on_agent_audio,
                 on_interruption=self._on_agent_interruption,
-                on_agent_response=self._on_agent_response,
+                on_response_end=self._on_agent_response,
                 on_user_transcript=self._on_user_transcript,
                 on_closed=self._on_agent_closed,
+                on_browser_event=self._emit,
             )
         )
         await self._agent.connect()
@@ -96,7 +96,7 @@ class AudioBridge:
         self._sender_task = asyncio.create_task(self._sender_loop(), name="bridge-sender")
 
     async def wait_ended(self) -> None:
-        """Returns once ElevenLabs or LemonSlice has closed its side of the call."""
+        """Returns once the agent or LemonSlice has closed its side of the call."""
         await self._ended.wait()
 
     async def aclose(self) -> None:
@@ -125,35 +125,41 @@ class AudioBridge:
             return
         try:
             await self._agent.send_user_audio(pcm16)
-        except ElevenLabsError:
+        except AgentError:
             logger.warning("Dropping microphone audio: the agent socket is unavailable")
 
     async def send_user_message(self, text: str) -> None:
-        if self._agent is not None:
+        if self._agent is None:
+            return
+        try:
             await self._agent.send_user_message(text)
+        except (AgentError, httpx.HTTPError) as exc:
+            # Not retried: a timed-out request may still have reached the agent.
+            logger.warning("Typed message failed: %s", exc)
+            self._emit({"type": "error", "message": f"Message not delivered: {exc}"})
+
+    async def handle_browser_command(self, command: dict) -> None:
+        if self._agent is not None:
+            await self._agent.handle_browser_command(command)
 
     async def interrupt(self, source: InterruptSource = InterruptSource.USER) -> None:
         await self._interrupt(source)
 
     async def _on_agent_ready(self, conversation_id: str) -> None:
-        agent = self._agent
-        self._emit(
-            {
-                "type": "conversation_ready",
-                "conversation_id": conversation_id,
-                "agent_output_format": str(agent.output_format) if agent else None,
-                "user_input_format": str(agent.input_format) if agent else None,
-            }
-        )
+        self._emit({"type": "conversation_ready", "conversation_id": conversation_id})
 
-    async def _on_agent_audio(self, chunk: AgentAudioChunk) -> None:
-        self._queue.put_nowait(_AudioItem(pcm16=chunk.pcm16, epoch=self._epoch))
+    async def _on_agent_audio(self, pcm16: bytes) -> None:
+        self._agent_responding = True
+        if self._discard_until_response_end:
+            return
+        self._queue.put_nowait(_AudioItem(pcm16=pcm16, epoch=self._epoch))
 
     async def _on_agent_response(self, text: str) -> None:
-        # ElevenLabs streams a response's audio faster than realtime and sends
-        # `agent_response` once the response is done, so this event doubles as
-        # the end-of-response marker: everything queued ahead of this item is
-        # that response's audio.
+        self._agent_responding = False
+        if self._discard_until_response_end:
+            self._discard_until_response_end = False
+            return
+        # Everything queued ahead of this marker is the finished response's audio.
         self._queue.put_nowait(_EndOfResponseItem(epoch=self._epoch))
         if text:
             self._emit({"type": "agent_response", "text": text})
@@ -162,8 +168,10 @@ class AudioBridge:
         if text:
             self._emit({"type": "user_transcript", "text": text})
 
-    async def _on_agent_interruption(self, event_id: int | None) -> None:
-        await self._interrupt(InterruptSource.AGENT, event_id=event_id)
+    async def _on_agent_interruption(self) -> None:
+        self._agent_responding = False
+        self._discard_until_response_end = False
+        await self._interrupt(InterruptSource.AGENT)
 
     async def _on_agent_closed(self, reason: str) -> None:
         self._emit({"type": "agent_closed", "reason": reason})
@@ -202,6 +210,10 @@ class AudioBridge:
 
     async def _interrupt(self, source: InterruptSource, *, event_id: int | None = None) -> None:
         self._epoch += 1
+        if source is InterruptSource.USER and self._agent_responding:
+            # The agent wasn't told to stop, so the rest of this response
+            # would otherwise open a new avatar turn.
+            self._discard_until_response_end = True
         dropped = self._drain_queue()
 
         async with self._send_lock:
@@ -278,7 +290,7 @@ class AudioBridge:
             self._response_open = True
             self._pending_playbacks += 1
             self._emit({"type": "avatar_state", "speaking": True})
-        await tunnel.send_audio(frame, BRIDGE_SAMPLE_RATE)
+        await tunnel.send_audio(frame, AGENT_SAMPLE_RATE)
 
 
 __all__ = [

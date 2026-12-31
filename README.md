@@ -85,7 +85,7 @@ https://github.com/user-attachments/assets/0c889262-1021-4918-878d-722930ffda5f
 | **[07-livekit-zoom](./07-livekit-zoom/)** | Send an avatar into Zoom, Meet, Teams, or Webex via LiveKit Agents. |
 | **[08-green-screen-landscape-demo](./08-green-screen-landscape-demo/)** | Perform client-side green screen (chroma key) compositing to achieve a horizontal layout and animated background. |
 | **[09-realtime-image-change](./09-realtime-image-change/)** | Change your avatar's reference image during a call in real-time using the `update-image` event. |
-| **[10-websocket-app](./10-websocket-app/)** | Drive an avatar from your own audio stack via the LemonSlice WebSocket integration. |
+| **[10-websocket-app](./10-websocket-app/)** | Drive an avatar from your own audio stack via the LemonSlice WebSocket integration, with ElevenLabs, Vapi, Retell or Bland agents. |
 | **[11-speech-to-speech](./11-speech-to-speech/)** | Give a speech-to-speech model (OpenAI Realtime, Gemini Live) an avatar with LiveKit Agents. |
 | **[12-agora-app](./12-agora-app/)** | Add an avatar to an Agora Conversational AI agent. No agent process to run. |
 

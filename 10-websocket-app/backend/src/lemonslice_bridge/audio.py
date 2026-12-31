@@ -10,7 +10,10 @@ import array
 import sys
 from dataclasses import dataclass
 
+# Microphone audio between the browser, the bridge and the agent.
 BRIDGE_SAMPLE_RATE = 16000
+# The agent's speech, as sent to LemonSlice: the highest rate it accepts.
+AGENT_SAMPLE_RATE = 24000
 _IS_BIG_ENDIAN = sys.byteorder == "big"
 _MULAW_BIAS = 0x84
 _MULAW_CLIP = 32635
