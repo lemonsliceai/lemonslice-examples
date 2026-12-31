@@ -105,7 +105,7 @@ Code: [`providers/bland.py`](backend/src/lemonslice_bridge/providers/bland.py). 
 
 ### Platforms without turn events
 
-Retell and Bland stream the agent's audio continuously in real time, with silence between turns. [`providers/turns.py`](backend/src/lemonslice_bridge/providers/turns.py) starts a response when the level rises above speech and ends it after 0.6 s of silence. If the user was already talking when the agent went quiet, it treats the response as interrupted and sends `interrupt` instead of `audio_end`.
+Retell and Bland stream the agent's audio continuously in real time, with silence between turns. [`providers/turns.py`](backend/src/lemonslice_bridge/providers/turns.py) starts a response when the level rises above speech and ends it after 1 s of silence. If the user was already talking when the agent went quiet, it treats the response as interrupted and sends `interrupt` instead of `audio_end`.
 
 ### Add another platform
 

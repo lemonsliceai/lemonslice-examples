@@ -18,7 +18,8 @@ FRAME_SAMPLES = AGENT_SAMPLE_RATE // 50  # 20 ms
 FRAME_BYTES = FRAME_SAMPLES * 2
 FRAME_SECONDS = FRAME_SAMPLES / AGENT_SAMPLE_RATE
 SPEECH_RMS = 500  # PCM16 level that counts as speech
-END_OF_TURN_SECONDS = 0.6
+# Bland pauses up to ~0.7 s between sentences; a shorter wait splits one reply in two.
+END_OF_TURN_SECONDS = 1.0
 END_OF_TURN_SAMPLES = int(END_OF_TURN_SECONDS * AGENT_SAMPLE_RATE)
 # Keep 100 ms before speech starts so the first syllable isn't clipped.
 PREROLL_FRAMES = 5
