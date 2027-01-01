@@ -57,7 +57,7 @@ Open [http://localhost:3000](http://localhost:3000).
 
 ## Models
 
-The agent uses the same providers as the [Pipecat quickstart](https://docs.pipecat.ai/getting-started/quickstart): Deepgram for speech-to-text, OpenAI for the LLM and Cartesia for the voice. The LLM is `gpt-5.6-luna` with reasoning turned off, so it starts replying quickly. Change `OPENAI_MODEL` or `CARTESIA_VOICE_ID` in `agent/src/server.py` to try others; Pipecat supports many other providers.
+The agent uses the same providers as the [Pipecat quickstart](https://docs.pipecat.ai/getting-started/quickstart): Deepgram for speech-to-text, OpenAI for the LLM and Cartesia for the voice. The LLM is `gpt-5.6-luna` with reasoning turned off, so it starts replying quickly. Change `OPENAI_MODEL` or `CARTESIA_VOICE_ID` in `agent/src/server.py` to try others; Pipecat supports many other providers. Some models don't accept `reasoning_effort: "none"`, so change or remove that setting next to the model if requests fail.
 
 ## How it works
 
