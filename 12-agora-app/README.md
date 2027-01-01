@@ -19,7 +19,7 @@ There is no agent process to run: a Next.js app starts the agent with one call t
    | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE` | Signing the tokens for the user, agent and avatar, and for Agora's REST API |
    | `LEMONSLICE_API_KEY` | The avatar. Get one in the [Developer Portal](https://lemonslice.com/developers). |
 
-   The agent's models need no keys: speech-to-text is Agora's built-in ARES engine, and the LLM (OpenAI `gpt-4.1-mini`) and voice (Cartesia `sonic-3.6`) run in Agora's [managed mode](https://docs.agora.io/en/ai/build/managed-mode) on Agora's credentials. To use your own provider accounts, drop `credential_mode: "managed"` from the `llm` and `tts` blocks in `src/lib/agora-agent.ts` and add your API keys there.
+   The agent's models need no keys: speech-to-text is Agora's built-in ARES engine, and the LLM (OpenAI `gpt-5-mini`) and voice (Cartesia `sonic-3.6`) run in Agora's [managed mode](https://docs.agora.io/en/ai/build/managed-mode) on Agora's credentials. To use your own provider accounts, drop `credential_mode: "managed"` from the `llm` and `tts` blocks in `src/lib/agora-agent.ts` and add your API keys there.
 
 3. **Install and run.**
 
