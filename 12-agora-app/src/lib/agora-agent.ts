@@ -30,7 +30,7 @@ const AUDIO_SAMPLE_RATE = 24000;
 const AGENT_IMAGE_URL =
   "https://6ammc3n5zzf5ljnz.public.blob.vercel-storage.com/inf2-image-uploads/resized-image-MsYROR20dQfBG4KOLMe0pR7t34TSB0.jpg";
 const CARTESIA_VOICE_ID = "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc";
-const OPENAI_MODEL = "gpt-5-mini";
+const OPENAI_MODEL = "gpt-5.6-luna";
 
 const SYSTEM_PROMPT = `You are Jess, an AI avatar powered by LemonSlice, talking with the user on a video call.
 You appear as a friendly young woman with black hair.
@@ -118,7 +118,7 @@ export async function startAgent(): Promise<CallSession> {
         greeting_message: "Hi, I'm Jess. How can I help you today?",
         failure_message: "Sorry, I ran into a problem. Could you say that again?",
         max_history: 32,
-        params: { model: OPENAI_MODEL },
+        params: { model: OPENAI_MODEL, reasoning_effort: "none" },
       },
       tts: {
         credential_mode: "managed",

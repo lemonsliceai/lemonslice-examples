@@ -45,7 +45,7 @@ AGENT_IMAGE_URL = "https://6ammc3n5zzf5ljnz.public.blob.vercel-storage.com/inf2-
 # pipeline output and the TTS must all agree.
 AUDIO_OUT_SAMPLE_RATE = 24000
 
-OPENAI_MODEL = "gpt-4.1-mini"
+OPENAI_MODEL = "gpt-5.6-luna"
 CARTESIA_VOICE_ID = "9626c31c-bec5-4cca-baa8-f8ba9e84c8bc"
 
 # Covers creating the LemonSlice session and joining the Daily room. Pipecat gives
@@ -138,6 +138,7 @@ async def _create_session(request: SessionRequest) -> Session:
                     "You are a helpful assistant in a voice conversation. "
                     "Keep answers brief and natural for spoken delivery."
                 ),
+                extra={"reasoning_effort": "none"},
             ),
         )
         tts = CartesiaTTSService(
