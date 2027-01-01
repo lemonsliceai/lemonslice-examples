@@ -1,0 +1,2 @@
+aiohttp>=3.10.0
+pipecat-ai[assemblyai,cartesia,deepgram,elevenlabs,fish,google,inworld,lemonslice,mistral,openai,rime,sarvam,silero,smallest,speechmatics]>=1.19.0

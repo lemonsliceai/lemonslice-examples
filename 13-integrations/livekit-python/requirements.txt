@@ -1,0 +1,1 @@
+livekit-agents[assemblyai,baseten,cartesia,deepgram,elevenlabs,fishaudio,google,gradium,inworld,lemonslice,mistralai,openai,respeecher,rime,sarvam,silero,simplismart,smallestai,speechmatics,xai]>=1.9.8
