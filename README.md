@@ -88,7 +88,7 @@ https://github.com/user-attachments/assets/0c889262-1021-4918-878d-722930ffda5f
 | **[10-websocket-app](./10-websocket-app/)** | Drive an avatar from your own audio stack via the LemonSlice WebSocket integration, with ElevenLabs, Vapi, Retell or Bland agents. |
 | **[11-speech-to-speech](./11-speech-to-speech/)** | Give a speech-to-speech model (OpenAI Realtime, Gemini Live) an avatar with LiveKit Agents. |
 | **[12-agora-app](./12-agora-app/)** | Add an avatar to an Agora Conversational AI agent. No agent process to run. |
-| **[13-integrations](./13-integrations/)** | One short agent per provider (STT, LLM, TTS and realtime models) for LiveKit Agents in Python and Node.js, Pipecat, and WebSocket bridges. The tested code from [lemonslice.com/integrations](https://lemonslice.com/integrations). |
+| **[13-integrations](./13-integrations/)** | One short agent per provider (STT, LLM, TTS and realtime models) for LiveKit Agents in Python and Node.js, and Pipecat. The tested code from [lemonslice.com/integrations](https://lemonslice.com/integrations). |
 
 Each folder is self-contained with its own README and setup steps.
 
