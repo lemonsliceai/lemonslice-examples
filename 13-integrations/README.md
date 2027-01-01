@@ -12,9 +12,9 @@ Every file was run end to end against a live LemonSlice avatar: the avatar greet
 
 For Vapi, Retell, Bland and ElevenLabs Agents over WebSockets, see [10-websocket-app](../10-websocket-app/).
 
-Files are named after the provider they show, for example `cartesia.py` or `openai-realtime.ts`. Replace `https://example.com/avatar.jpg` with a public URL of your avatar image before running; see [Avatar Image Tips](https://lemonslice.com/docs/prompting-guide/avatar-image-tips).
+Files are named after the provider they show, for example `cartesia.py` or `openai-realtime.ts`. A few Python files end in `-agent` (`livekit-agent.py`, `daily-agent.py`, `speechmatics-agent.py`) so they don't shadow the package of the same name. Replace `https://example.com/avatar.jpg` with a public URL of your avatar image before running; see [Avatar Image Tips](https://lemonslice.com/docs/prompting-guide/avatar-image-tips).
 
-Some providers have no version in a framework because that framework has no plugin or service for them:
+Not every provider has an example in every folder. A dash means there's no example here, not that the framework lacks support:
 
 | Provider | LiveKit Python | LiveKit Node | Pipecat |
 | --- | --- | --- | --- |

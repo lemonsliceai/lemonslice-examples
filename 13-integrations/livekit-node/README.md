@@ -4,13 +4,13 @@ One LiveKit Agents JS worker per provider, each with a LemonSlice avatar. Same c
 
 ## Install
 
-Node.js 20+.
+Node.js 22.12+.
 
 ```bash
 npm install
 ```
 
-`package.json` installs the plugins for every file here. For a single file you only need `@livekit/agents`, `@livekit/agents-plugin-lemonslice` and the plugins that file imports.
+`package.json` installs the plugins for every file here. `npm run build` compiles every file, so keep all of them installed; to copy one agent into your own project, you only need `@livekit/agents`, `@livekit/agents-plugin-lemonslice` and the plugins that file imports.
 
 ## Run one file
 

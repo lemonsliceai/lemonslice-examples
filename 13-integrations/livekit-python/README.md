@@ -11,6 +11,8 @@ python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+`livekit-agent.py` and `speechmatics-agent.py` carry an `-agent` suffix: a file named `livekit.py` or `speechmatics.py` would shadow the package it imports when run from this folder.
+
 `requirements.txt` installs the plugins for every file here. For a single file you only need `livekit-agents[lemonslice,...]` with the plugins that file imports.
 
 ## Run one file
@@ -41,7 +43,7 @@ Every file needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `LEM
 | `gemini-realtime.py` | `GOOGLE_API_KEY` |
 | `gradium.py` | `GRADIUM_API_KEY`, `OPENAI_API_KEY` |
 | `inworld.py` | `INWORLD_API_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY` |
-| `livekit.py` | `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `CARTESIA_API_KEY` |
+| `livekit-agent.py` | `DEEPGRAM_API_KEY`, `OPENAI_API_KEY`, `CARTESIA_API_KEY` |
 | `mistral.py` | `MISTRAL_API_KEY` |
 | `openai-realtime.py` | `OPENAI_API_KEY` |
 | `respeecher.py` | `RESPEECHER_API_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY` |
@@ -49,7 +51,7 @@ Every file needs `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` and `LEM
 | `sarvam.py` | `SARVAM_API_KEY`, `OPENAI_API_KEY` |
 | `simplismart.py` | `SIMPLISMART_API_KEY`, `OPENAI_API_KEY` |
 | `smallest-ai.py` | `SMALLEST_API_KEY`, `DEEPGRAM_API_KEY`, `OPENAI_API_KEY` |
-| `speechmatics.py` | `SPEECHMATICS_API_KEY`, `OPENAI_API_KEY`, `CARTESIA_API_KEY` |
+| `speechmatics-agent.py` | `SPEECHMATICS_API_KEY`, `OPENAI_API_KEY`, `CARTESIA_API_KEY` |
 | `xai-grok.py` | `XAI_API_KEY` |
 
 More on the plugin: [LemonSlice LiveKit docs](https://lemonslice.com/docs/livekit).
