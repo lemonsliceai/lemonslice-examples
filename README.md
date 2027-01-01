@@ -48,7 +48,7 @@ You can think of LemonSlice like a graphics layer or “face layer” that’s a
 | **Complexity** | Full code | Low code | No code |
 | **You control** | Speech, intelligence, call UI | Call UI | Nothing |
 | **LemonSlice controls** | Avatar | Speech, intelligence, avatar | Speech, intelligence, avatar, call UI |
-| **In this repo** | [03](./03-livekit-app-python/), [04](./04-livekit-app-nodejs/), [05](./05-pipecat-app/), [06](./06-form-demo/), [07](./07-livekit-zoom/), [08](./08-green-screen-landscape-demo/), [09](./09-realtime-image-change/), [10](./10-websocket-app/), [11](./11-speech-to-speech/), [12](./12-agora-app/) | [01-hosted-daily-app](./01-hosted-daily-app/) | — |
+| **In this repo** | [03](./03-livekit-app-python/), [04](./04-livekit-app-nodejs/), [05](./05-pipecat-app/), [06](./06-form-demo/), [07](./07-livekit-zoom/), [08](./08-green-screen-landscape-demo/), [09](./09-realtime-image-change/), [10](./10-websocket-app/), [11](./11-speech-to-speech/), [12](./12-agora-app/), [13](./13-integrations/) | [01-hosted-daily-app](./01-hosted-daily-app/) | — |
 
 1. **Pick a framework** — [LiveKit](./03-livekit-app-python/), [Pipecat](./05-pipecat-app/) or [Agora](./12-agora-app/) integration guide.
 2. **Build your UI** — run your own call lifecycle and frontend around the avatar session. See the [production checklist](https://lemonslice.com/docs/reference/production-checklist).
@@ -88,6 +88,7 @@ https://github.com/user-attachments/assets/0c889262-1021-4918-878d-722930ffda5f
 | **[10-websocket-app](./10-websocket-app/)** | Drive an avatar from your own audio stack via the LemonSlice WebSocket integration, with ElevenLabs, Vapi, Retell or Bland agents. |
 | **[11-speech-to-speech](./11-speech-to-speech/)** | Give a speech-to-speech model (OpenAI Realtime, Gemini Live) an avatar with LiveKit Agents. |
 | **[12-agora-app](./12-agora-app/)** | Add an avatar to an Agora Conversational AI agent. No agent process to run. |
+| **[13-integrations](./13-integrations/)** | One short agent per provider (STT, LLM, TTS and realtime models) for LiveKit Agents in Python and Node.js, Pipecat, and WebSocket bridges. The tested code from [lemonslice.com/integrations](https://lemonslice.com/integrations). |
 
 Each folder is self-contained with its own README and setup steps.
 

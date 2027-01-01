@@ -1,0 +1,35 @@
+{
+  "name": "lemonslice-livekit-node-integrations",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@livekit/agents": "^1.12.1",
+    "@livekit/agents-plugin-assemblyai": "^1.12.1",
+    "@livekit/agents-plugin-baseten": "^1.12.1",
+    "@livekit/agents-plugin-cartesia": "^1.12.1",
+    "@livekit/agents-plugin-deepgram": "^1.12.1",
+    "@livekit/agents-plugin-elevenlabs": "^1.12.1",
+    "@livekit/agents-plugin-fishaudio": "^1.12.1",
+    "@livekit/agents-plugin-google": "^1.12.1",
+    "@livekit/agents-plugin-inworld": "^1.12.1",
+    "@livekit/agents-plugin-lemonslice": "^1.12.1",
+    "@livekit/agents-plugin-mistralai": "^1.12.1",
+    "@livekit/agents-plugin-openai": "^1.12.1",
+    "@livekit/agents-plugin-rime": "^1.12.1",
+    "@livekit/agents-plugin-sarvam": "^1.12.1",
+    "@livekit/agents-plugin-silero": "^1.12.1",
+    "@livekit/agents-plugin-xai": "^1.12.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typescript": "^5.9.3"
+  }
+}
